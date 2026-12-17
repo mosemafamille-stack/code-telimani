@@ -1,0 +1,286 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowDownUp, ArrowRight, Bike, CalendarDays, CarFront, Clock3, MapPin, Navigation, Search } from 'lucide-react'
+import type { RideRoute, SavedRoute, VehicleType } from '../types'
+import { searchAfricanPlaces, type PlaceSearchResult } from '../lib/africanGeocoder'
+
+type RideFormProps = {
+  onSubmit: (route: RideRoute) => Promise<void>
+  quickFill: SavedRoute | null
+  vehicleType: VehicleType
+  onVehicleTypeChange: (vehicleType: VehicleType) => void
+}
+
+export function RideForm({ onSubmit, quickFill, vehicleType, onVehicleTypeChange }: RideFormProps) {
+  const [from, setFrom] = useState(quickFill?.from ?? '')
+  const [to, setTo] = useState(quickFill?.to ?? '')
+  const [scheduled, setScheduled] = useState(false)
+  const [priceFcfa, setPriceFcfa] = useState('')
+  const [fromPlace, setFromPlace] = useState<PlaceSearchResult | null>(null)
+  const [toPlace, setToPlace] = useState<PlaceSearchResult | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const parsedPrice = Number(priceFcfa)
+    if (!from.trim() || !to.trim() || !Number.isSafeInteger(parsedPrice) || parsedPrice <= 0) return
+
+    setIsSubmitting(true)
+    setSubmitError(null)
+    try {
+      await onSubmit({
+        from: from.trim(),
+        to: to.trim(),
+        vehicleType,
+        fromCoordinates: fromPlace?.label === from.trim() ? fromPlace.coordinates : null,
+        toCoordinates: toPlace?.label === to.trim() ? toPlace.coordinates : null,
+        scheduled,
+        priceFcfa: parsedPrice,
+      })
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'La création de la course a échoué.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  function swapLocations() {
+    setFrom(to)
+    setTo(from)
+    setFromPlace(toPlace)
+    setToPlace(fromPlace)
+  }
+
+  return (
+    <section aria-labelledby="ride-form-title" className="rounded-3xl border border-[#e8ebe5] bg-white p-4 shadow-[0_8px_24px_rgba(24,45,32,0.05)] sm:p-6">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#24845c]">Votre course</p>
+          <h2 id="ride-form-title" className="mt-1 text-xl font-semibold tracking-[-0.035em] sm:text-[1.4rem]">Où allez-vous&nbsp;?</h2>
+        </div>
+        <div className="grid size-10 place-items-center rounded-xl bg-[#edf6ef] text-[#24845c]">
+          <Navigation aria-hidden="true" className="size-[19px]" />
+        </div>
+      </div>
+
+      <form className="mt-5" onSubmit={handleSubmit}>
+        <div className="space-y-2.5">
+          <LocationSearchField
+            id="ride-pickup"
+            label="Départ · ville, quartier, pays"
+            onPlaceSelect={setFromPlace}
+            onValueChange={setFrom}
+            placeholder="Saisissez un lieu en Afrique"
+            value={from}
+          />
+
+          <div className="flex justify-end">
+            <button
+              aria-label="Inverser le départ et l'arrivée"
+              className="grid size-8 place-items-center rounded-lg border border-[#e8ebe5] bg-white text-[#748077] shadow-sm transition hover:border-[#b8d8c2] hover:text-[#24845c]"
+              onClick={swapLocations}
+              type="button"
+            >
+              <ArrowDownUp aria-hidden="true" className="size-4" />
+            </button>
+          </div>
+
+          <LocationSearchField
+            id="ride-destination"
+            label="Destination · ville, quartier, pays"
+            onPlaceSelect={setToPlace}
+            onValueChange={setTo}
+            placeholder="Saisissez une destination en Afrique"
+            value={to}
+          />
+        </div>
+
+        <fieldset className="mt-4">
+          <legend className="mb-2 text-sm font-semibold text-[#35443a]">Choisissez votre véhicule</legend>
+          <div className="grid grid-cols-2 gap-3">
+            {([
+              { type: 'moto', label: 'Télimani (Moto)', Icon: Bike },
+              { type: 'taxi_voiture', label: 'Taxi (Voiture)', Icon: CarFront },
+            ] as const).map(({ type, label, Icon }) => (
+              <button
+                aria-pressed={vehicleType === type}
+                className={`flex min-h-[76px] items-center justify-center gap-2 rounded-2xl border px-3 text-sm font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#24845c] ${vehicleType === type ? 'border-[#24845c] bg-[#edf6ef] text-[#1c714d] shadow-sm' : 'border-[#e5e9e3] bg-white text-[#66766a] hover:border-[#9ac8a8] hover:bg-[#f8fbf8]'}`}
+                key={type}
+                onClick={() => onVehicleTypeChange(type)}
+                type="button"
+              >
+                <Icon aria-hidden="true" className="size-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-[#f4f6f2] p-1">
+          <button
+            aria-pressed={!scheduled}
+            className={`flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 text-xs font-semibold transition ${!scheduled ? 'bg-white text-[#2b4937] shadow-sm' : 'text-[#7b857d] hover:text-[#445349]'}`}
+            onClick={() => setScheduled(false)}
+            type="button"
+          >
+            <Clock3 aria-hidden="true" className="size-3.5" />
+            Maintenant
+          </button>
+          <button
+            aria-pressed={scheduled}
+            className={`flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 text-xs font-semibold transition ${scheduled ? 'bg-white text-[#2b4937] shadow-sm' : 'text-[#7b857d] hover:text-[#445349]'}`}
+            onClick={() => setScheduled(true)}
+            type="button"
+          >
+            <CalendarDays aria-hidden="true" className="size-3.5" />
+            Programmer
+          </button>
+        </div>
+
+        {scheduled ? (
+          <label className="mt-3 flex items-center gap-3 rounded-xl border border-[#e8ebe5] px-3.5 py-3 text-xs font-medium text-[#748077]">
+            <CalendarDays aria-hidden="true" className="size-4 text-[#24845c]" />
+            <span className="sr-only">Date et heure de départ</span>
+            <input aria-label="Date et heure de départ" className="min-w-0 flex-1 bg-transparent text-sm text-[#34433a] outline-none" type="datetime-local" />
+          </label>
+        ) : null}
+
+        <label className="mt-3 flex min-h-[58px] items-center gap-3 rounded-xl border border-[#e8ebe5] bg-[#fbfcfa] px-3.5 transition focus-within:border-[#70b18a] focus-within:ring-2 focus-within:ring-[#2b8a5d]/10">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#929b93]">Prix proposé (FCFA)</span>
+            <input
+              className="mt-0.5 w-full bg-transparent text-sm font-medium text-[#28372d] outline-none placeholder:text-[#a0a8a1]"
+              min="1"
+              onChange={(event) => setPriceFcfa(event.target.value)}
+              placeholder="Ex. 1 500"
+              required
+              step="1"
+              type="number"
+              value={priceFcfa}
+            />
+          </span>
+        </label>
+
+        {submitError ? (
+          <p aria-live="polite" className="mt-3 whitespace-pre-line rounded-xl border border-[#f0d4cf] bg-[#fff3f0] px-3.5 py-3 text-sm text-[#a94338]">
+            {submitError}
+          </p>
+        ) : null}
+        <button className="mt-4 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#24845c] px-4 text-sm font-semibold text-white shadow-[0_8px_16px_rgba(36,132,92,0.2)] transition hover:bg-[#1c714d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#24845c] active:translate-y-px disabled:cursor-wait disabled:opacity-70" disabled={isSubmitting} type="submit">
+          {isSubmitting ? 'Envoi de la commande…' : 'Valider la commande'}
+          <ArrowRight aria-hidden="true" className="size-4" />
+        </button>
+        <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-[#89938b]">
+          <span aria-hidden="true" className="text-[#24845c]">●</span>
+          Prix convenu avec votre chauffeur avant le départ
+        </p>
+      </form>
+    </section>
+  )
+}
+
+type LocationSearchFieldProps = {
+  id: string
+  label: string
+  onPlaceSelect: (place: PlaceSearchResult | null) => void
+  onValueChange: (value: string) => void
+  placeholder: string
+  value: string
+}
+
+function LocationSearchField({ id, label, onPlaceSelect, onValueChange, placeholder, value }: LocationSearchFieldProps) {
+  const [results, setResults] = useState<PlaceSearchResult[]>([])
+  const [isSearching, setIsSearching] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const requestController = useRef<AbortController | null>(null)
+
+  useEffect(() => () => requestController.current?.abort(), [])
+
+  async function searchLocation() {
+    const query = value.trim()
+    if (query.length < 2) return
+
+    requestController.current?.abort()
+    const controller = new AbortController()
+    requestController.current = controller
+    setIsSearching(true)
+    setSearchError(null)
+    setResults([])
+
+    try {
+      const places = await searchAfricanPlaces(query, controller.signal)
+      setResults(places)
+      if (places.length === 0) setSearchError('Aucun lieu africain trouvé. Vous pouvez conserver votre saisie libre.')
+    } catch (error) {
+      if (controller.signal.aborted) return
+      setSearchError(error instanceof Error ? error.message : 'La recherche géographique a échoué.')
+    } finally {
+      if (!controller.signal.aborted) setIsSearching(false)
+    }
+  }
+
+  function handleValueChange(nextValue: string) {
+    requestController.current?.abort()
+    setIsSearching(false)
+    setResults([])
+    setSearchError(null)
+    onPlaceSelect(null)
+    onValueChange(nextValue)
+  }
+
+  function selectPlace(place: PlaceSearchResult) {
+    onValueChange(place.label)
+    onPlaceSelect(place)
+    setResults([])
+    setSearchError(null)
+  }
+
+  return (
+    <div>
+      <div className="flex min-h-[58px] items-center gap-3 rounded-xl border border-[#e8ebe5] bg-[#fbfcfa] px-3.5 transition focus-within:border-[#70b18a] focus-within:ring-2 focus-within:ring-[#2b8a5d]/10">
+        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#e9f4ec] text-[#258258]">
+          <MapPin aria-hidden="true" className="size-3.5" fill="currentColor" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <label className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#929b93]" htmlFor={id}>{label}</label>
+          <input
+            autoComplete="street-address"
+            className="mt-0.5 w-full bg-transparent text-sm font-medium text-[#28372d] outline-none placeholder:text-[#a0a8a1]"
+            id={id}
+            onChange={(event) => handleValueChange(event.target.value)}
+            placeholder={placeholder}
+            required
+            value={value}
+          />
+        </span>
+        <button
+          aria-label={`Rechercher ${label.toLowerCase()}`}
+          className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#e9f4ec] text-[#258258] transition hover:bg-[#d9eddf] disabled:cursor-wait disabled:opacity-60"
+          disabled={isSearching || value.trim().length < 2}
+          onClick={() => void searchLocation()}
+          type="button"
+        >
+          <Search aria-hidden="true" className="size-4" />
+        </button>
+      </div>
+      {isSearching ? <p className="mt-1 px-2 text-xs text-[#77827a]">Recherche en Afrique…</p> : null}
+      {searchError ? <p aria-live="polite" className="mt-1 px-2 text-xs text-[#a94338]">{searchError}</p> : null}
+      {results.length > 0 ? (
+        <ul className="mt-1 max-h-48 overflow-y-auto rounded-xl border border-[#e8ebe5] bg-white py-1 shadow-lg" role="listbox">
+          {results.map((place) => (
+            <li key={place.id}>
+              <button
+                className="w-full px-3 py-2 text-left text-sm text-[#34433a] hover:bg-[#f1f7f2]"
+                onClick={() => selectPlace(place)}
+                type="button"
+              >
+                {place.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="mt-1 px-2 text-[10px] text-[#89938b]">La recherche envoie le lieu à Photon (OpenStreetMap); la saisie libre reste possible.</p>
+    </div>
+  )
+}

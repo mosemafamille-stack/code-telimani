@@ -1,0 +1,18 @@
+{
+  "name": "Code Télimani",
+  "short_name": "Télimani",
+  "description": "Réservez simplement votre moto-taxi à Bamako.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f6f2",
+  "theme_color": "#16a34a",
+  "icons": [
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
