@@ -1,24 +1,84 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDownUp, ArrowRight, Bike, CalendarDays, CarFront, Clock3, MapPin, Navigation, Search } from 'lucide-react'
 import type { RideRoute, SavedRoute, VehicleType } from '../types'
-import { searchAfricanPlaces, type PlaceSearchResult } from '../lib/africanGeocoder'
+import { reverseGeocodeAfricanPlace, searchAfricanPlaces, type GeoPoint, type PlaceSearchResult } from '../lib/africanGeocoder'
 
 type RideFormProps = {
   onSubmit: (route: RideRoute) => Promise<void>
   quickFill: SavedRoute | null
+  pickupPosition?: GeoPoint | null
   vehicleType: VehicleType
   onVehicleTypeChange: (vehicleType: VehicleType) => void
 }
 
-export function RideForm({ onSubmit, quickFill, vehicleType, onVehicleTypeChange }: RideFormProps) {
+export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleType, onVehicleTypeChange }: RideFormProps) {
   const [from, setFrom] = useState(quickFill?.from ?? '')
   const [to, setTo] = useState(quickFill?.to ?? '')
   const [scheduled, setScheduled] = useState(false)
   const [priceFcfa, setPriceFcfa] = useState('')
   const [fromPlace, setFromPlace] = useState<PlaceSearchResult | null>(null)
   const [toPlace, setToPlace] = useState<PlaceSearchResult | null>(null)
+  const [isPickupEditable, setIsPickupEditable] = useState(true)
+  const [pickupLocationError, setPickupLocationError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const pickupManuallyEdited = useRef(Boolean(quickFill?.from.trim()))
+  const pickupAutomaticallySet = useRef(Boolean(quickFill?.from.trim()))
+  const pickupLookupRequest = useRef(0)
+
+  async function useCurrentPosition(position: GeoPoint): Promise<void> {
+    const requestId = ++pickupLookupRequest.current
+    pickupManuallyEdited.current = false
+    pickupAutomaticallySet.current = true
+    setIsPickupEditable(false)
+    setPickupLocationError(null)
+
+    const fallbackLabel = `Position actuelle (${position[0].toFixed(5)}, ${position[1].toFixed(5)})`
+    setFrom(fallbackLabel)
+    setFromPlace({
+      id: 'gps-current-position',
+      label: fallbackLabel,
+      coordinates: position,
+    })
+
+    try {
+      const place = await reverseGeocodeAfricanPlace(position)
+      if (requestId !== pickupLookupRequest.current || pickupManuallyEdited.current) return
+      if (place) {
+        setFrom(place.label)
+        setFromPlace({ ...place, coordinates: position })
+      } else {
+        setPickupLocationError('Lieu GPS non identifié ; les coordonnées seront utilisées pour votre départ.')
+      }
+    } catch (error) {
+      if (requestId !== pickupLookupRequest.current || pickupManuallyEdited.current) return
+      setPickupLocationError(error instanceof Error
+        ? `Le lieu GPS n’a pas pu être identifié : ${error.message}`
+        : 'Le lieu GPS n’a pas pu être identifié ; les coordonnées seront utilisées.')
+    }
+  }
+
+  useEffect(() => {
+    if (!pickupPosition || pickupAutomaticallySet.current || pickupManuallyEdited.current) return
+    void useCurrentPosition(pickupPosition)
+  }, [pickupPosition])
+
+  function handlePickupValueChange(value: string): void {
+    pickupLookupRequest.current += 1
+    pickupManuallyEdited.current = true
+    pickupAutomaticallySet.current = true
+    setIsPickupEditable(true)
+    setPickupLocationError(null)
+    setFrom(value)
+  }
+
+  function enableManualPickupEdit(): void {
+    pickupLookupRequest.current += 1
+    pickupManuallyEdited.current = true
+    pickupAutomaticallySet.current = true
+    setIsPickupEditable(true)
+    setPickupLocationError(null)
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -45,6 +105,11 @@ export function RideForm({ onSubmit, quickFill, vehicleType, onVehicleTypeChange
   }
 
   function swapLocations() {
+    pickupLookupRequest.current += 1
+    pickupManuallyEdited.current = true
+    pickupAutomaticallySet.current = true
+    setIsPickupEditable(true)
+    setPickupLocationError(null)
     setFrom(to)
     setTo(from)
     setFromPlace(toPlace)
@@ -69,10 +134,31 @@ export function RideForm({ onSubmit, quickFill, vehicleType, onVehicleTypeChange
             id="ride-pickup"
             label="Départ · ville, quartier, pays"
             onPlaceSelect={setFromPlace}
-            onValueChange={setFrom}
+            onValueChange={handlePickupValueChange}
             placeholder="Saisissez un lieu en Afrique"
+            readOnly={!isPickupEditable}
             value={from}
           />
+          {!isPickupEditable ? (
+            <button
+              className="px-2 text-xs font-semibold text-[#24845c] hover:underline"
+              onClick={enableManualPickupEdit}
+              type="button"
+            >
+              Modifier manuellement
+            </button>
+          ) : pickupPosition ? (
+            <button
+              className="px-2 text-xs font-semibold text-[#24845c] hover:underline"
+              onClick={() => void useCurrentPosition(pickupPosition)}
+              type="button"
+            >
+              Utiliser ma position actuelle
+            </button>
+          ) : null}
+          {pickupLocationError ? (
+            <p aria-live="polite" className="px-2 text-xs text-[#77827a]">{pickupLocationError}</p>
+          ) : null}
 
           <div className="flex justify-end">
             <button
@@ -185,10 +271,11 @@ type LocationSearchFieldProps = {
   onPlaceSelect: (place: PlaceSearchResult | null) => void
   onValueChange: (value: string) => void
   placeholder: string
+  readOnly?: boolean
   value: string
 }
 
-function LocationSearchField({ id, label, onPlaceSelect, onValueChange, placeholder, value }: LocationSearchFieldProps) {
+function LocationSearchField({ id, label, onPlaceSelect, onValueChange, placeholder, readOnly = false, value }: LocationSearchFieldProps) {
   const [results, setResults] = useState<PlaceSearchResult[]>([])
   const [isSearching, setIsSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
@@ -249,6 +336,7 @@ function LocationSearchField({ id, label, onPlaceSelect, onValueChange, placehol
             id={id}
             onChange={(event) => handleValueChange(event.target.value)}
             placeholder={placeholder}
+            readOnly={readOnly}
             required
             value={value}
           />
@@ -256,7 +344,7 @@ function LocationSearchField({ id, label, onPlaceSelect, onValueChange, placehol
         <button
           aria-label={`Rechercher ${label.toLowerCase()}`}
           className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#e9f4ec] text-[#258258] transition hover:bg-[#d9eddf] disabled:cursor-wait disabled:opacity-60"
-          disabled={isSearching || value.trim().length < 2}
+          disabled={readOnly || isSearching || value.trim().length < 2}
           onClick={() => void searchLocation()}
           type="button"
         >

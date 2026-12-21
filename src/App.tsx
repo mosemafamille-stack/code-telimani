@@ -2320,6 +2320,7 @@ function App() {
                   <RideForm
                     onSubmit={handleCreateCourse}
                     quickFill={null}
+                    pickupPosition={getValidGpsPoint(clientPosition)}
                     vehicleType={clientVehicleType}
                     onVehicleTypeChange={setClientVehicleType}
                   />

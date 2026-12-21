@@ -51,7 +51,33 @@ export async function searchAfricanPlaces(query: string, signal?: AbortSignal): 
     throw new Error('Le service de recherche a renvoyé un résultat invalide.')
   }
 
-  return payload.features.flatMap((rawFeature: unknown, index: number) => {
+  return parsePhotonPlaces(payload.features)
+}
+
+export async function reverseGeocodeAfricanPlace(
+  coordinates: GeoPoint,
+  signal?: AbortSignal,
+): Promise<PlaceSearchResult | null> {
+  const params = new URLSearchParams({
+    lat: String(coordinates[0]),
+    lon: String(coordinates[1]),
+    lang: 'fr',
+  })
+  const response = await fetch(`https://photon.komoot.io/reverse?${params}`, { signal })
+  if (!response.ok) {
+    throw new Error(`Le service de recherche de lieux a répondu ${response.status}.`)
+  }
+
+  const payload: unknown = await response.json()
+  if (typeof payload !== 'object' || payload === null || !('features' in payload) || !Array.isArray(payload.features)) {
+    throw new Error('Le service de recherche a renvoyé un résultat invalide.')
+  }
+
+  return parsePhotonPlaces(payload.features)[0] ?? null
+}
+
+function parsePhotonPlaces(features: unknown[]): PlaceSearchResult[] {
+  return features.flatMap((rawFeature: unknown, index: number) => {
     if (typeof rawFeature !== 'object' || rawFeature === null) return []
     const feature = rawFeature as PhotonFeature
     const rawCoordinates = feature.geometry?.coordinates
