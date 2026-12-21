@@ -1976,12 +1976,6 @@ function App() {
 
           {activeTab === 'Accueil' ? (
             <section aria-label="Accueil conducteur" role="tabpanel">
-              <ReferralProgramCard
-                initialMessage={referralMessage}
-                onApplyCode={handleApplyReferralCode}
-                profile={profileState.profile}
-              />
-
               <section aria-label="Statut GPS conducteur" className="mb-5 grid gap-3 rounded-2xl border border-[#e8ebe5] bg-white p-4 sm:grid-cols-2">
                 <p className="text-sm text-[#526057]">
                   GPS conducteur : <span className={`font-semibold ${driverGpsActive ? 'text-[#1c714d]' : 'text-[#a34832]'}`}>
@@ -2113,6 +2107,12 @@ function App() {
                   )
                 })}
               </div>
+
+              <ReferralProgramCard
+                initialMessage={referralMessage}
+                onApplyCode={handleApplyReferralCode}
+                profile={profileState.profile}
+              />
             </section>
           ) : (
             <section aria-label="Carte GPS conducteur" className="flex min-h-[calc(100dvh-220px)] flex-col" role="tabpanel">
@@ -2289,12 +2289,6 @@ function App() {
               </div>
             </section>
 
-            <ReferralProgramCard
-              initialMessage={referralMessage}
-              onApplyCode={handleApplyReferralCode}
-              profile={profileState.profile}
-            />
-
             <div className="mx-auto w-full max-w-[760px] space-y-4">
               {isRestoringClientCourse || !profileState.profile.id ? (
                 <p className="rounded-2xl border border-[#e8ebe5] bg-white p-5 text-sm text-[#77827a]">Vérification de votre course…</p>
@@ -2332,6 +2326,12 @@ function App() {
                 </>
               )}
             </div>
+
+            <ReferralProgramCard
+              initialMessage={referralMessage}
+              onApplyCode={handleApplyReferralCode}
+              profile={profileState.profile}
+            />
           </>
         )}
       </main>
