@@ -119,6 +119,10 @@ export type CoursePickupMedia = {
   signedUrl: string
 }
 
+export function getCoursePickupMediaLocalStorageKey(courseId: string): string {
+  return `code-telimani-pickup-media:${courseId}`
+}
+
 export async function uploadCoursePickupMedia(
   courseId: string,
   ownerId: string,
@@ -180,6 +184,43 @@ export async function getCoursePickupMedia(courseId: string): Promise<CoursePick
     }
   }
   return media
+}
+
+export async function removeCoursePickupMedia(courseId: string): Promise<void> {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(getCoursePickupMediaLocalStorageKey(courseId))
+    }
+  } catch {
+    // Local cleanup must not prevent a course from reaching its final status.
+  }
+
+  const bucketName = import.meta.env.VITE_SUPABASE_COURSE_MEDIA_BUCKET?.trim()
+  if (!bucketName) return
+
+  try {
+    const bucket = getSupabaseClient().storage.from(bucketName)
+    const { data: owners, error: ownersError } = await bucket.list(`pickup-notes/${courseId}`, {
+      limit: 1000,
+    })
+    if (ownersError || !owners) return
+
+    for (const owner of owners) {
+      if (owner.id !== null || !owner.name) continue
+      const ownerPath = `pickup-notes/${courseId}/${owner.name}`
+      const { data: files, error: filesError } = await bucket.list(ownerPath, { limit: 1000 })
+      if (filesError || !files) continue
+
+      const paths = files
+        .filter((file) => file.id !== null && file.name)
+        .map((file) => `${ownerPath}/${file.name}`)
+      for (let index = 0; index < paths.length; index += 100) {
+        await bucket.remove(paths.slice(index, index + 100))
+      }
+    }
+  } catch {
+    // Storage cleanup is best effort and must never block course completion.
+  }
 }
 
 function getAuthEmail(phone: string): string {
@@ -1274,7 +1315,11 @@ export async function transitionCourse(
     throw new Error('Le statut de cette course a changé. Actualisez la liste avant de réessayer.')
   }
 
-  return mapCourse(data)
+  const course = mapCourse(data)
+  if (course.status === 'terminee' || course.status === 'annulee') {
+    void removeCoursePickupMedia(course.id)
+  }
+  return course
 }
 
 export async function cancelClientCourse(courseId: string, clientId: string): Promise<CourseRecord> {
@@ -1295,7 +1340,9 @@ export async function cancelClientCourse(courseId: string, clientId: string): Pr
     throw new Error('Cette course ne peut plus être annulée car son statut a changé.')
   }
 
-  return mapCourse(data)
+  const course = mapCourse(data)
+  void removeCoursePickupMedia(course.id)
+  return course
 }
 
 export async function getClientCourse(courseId: string, clientId: string): Promise<CourseRecord | null> {

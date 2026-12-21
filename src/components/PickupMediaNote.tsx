@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Camera, Mic, Square } from 'lucide-react'
-import { getCoursePickupMedia, uploadCoursePickupMedia, type CoursePickupMedia } from '../lib/supabaseClient'
+import { Camera, Mic, Square, Trash2 } from 'lucide-react'
+import {
+  getCoursePickupMedia,
+  getCoursePickupMediaLocalStorageKey,
+  removeCoursePickupMedia,
+  uploadCoursePickupMedia,
+  type CoursePickupMedia,
+} from '../lib/supabaseClient'
 
 type LocalPickupNote = {
   dataUrl: string
@@ -12,10 +18,6 @@ type PickupMediaNoteProps = {
   courseId: string
   profileId: string
   role: 'client' | 'driver'
-}
-
-function localNotesKey(courseId: string): string {
-  return `code-telimani-pickup-media:${courseId}`
 }
 
 async function fileToDataUrl(file: File): Promise<string> {
@@ -72,7 +74,7 @@ export function PickupMediaNote({ courseId, profileId, role }: PickupMediaNotePr
     let active = true
     const refresh = () => {
       try {
-        const saved: unknown = JSON.parse(window.localStorage.getItem(localNotesKey(courseId)) ?? '[]')
+        const saved: unknown = JSON.parse(window.localStorage.getItem(getCoursePickupMediaLocalStorageKey(courseId)) ?? '[]')
         if (active && Array.isArray(saved)) {
           setLocalNotes(saved.filter((item): item is LocalPickupNote =>
             typeof item === 'object' &&
@@ -112,7 +114,7 @@ export function PickupMediaNote({ courseId, profileId, role }: PickupMediaNotePr
       const note: LocalPickupNote = { dataUrl, label, type: file.type }
       const updatedNotes = [note, ...localNotes].slice(0, 3)
       try {
-        window.localStorage.setItem(localNotesKey(courseId), JSON.stringify(updatedNotes))
+        window.localStorage.setItem(getCoursePickupMediaLocalStorageKey(courseId), JSON.stringify(updatedNotes))
         setLocalNotes(updatedNotes)
         const reason = uploadError instanceof Error ? uploadError.message : 'Supabase Storage indisponible.'
         setStatus(`${reason} Repère conservé sur cet appareil uniquement ; il n’est pas visible sur le téléphone du conducteur.`)
@@ -185,6 +187,14 @@ export function PickupMediaNote({ courseId, profileId, role }: PickupMediaNotePr
     }
   }
 
+  function handleDeleteNotes(): void {
+    void removeCoursePickupMedia(courseId)
+    setLocalNotes([])
+    setSharedMedia([])
+    setStatus(null)
+    setError(null)
+  }
+
   const visibleNotes = role === 'driver' ? localNotes : []
 
   return (
@@ -204,6 +214,16 @@ export function PickupMediaNote({ courseId, profileId, role }: PickupMediaNotePr
               <input accept="image/*" capture="environment" className="sr-only" onChange={(event) => void handlePhoto(event)} type="file" />
             </label>
           </div>
+          {localNotes.length > 0 || sharedMedia.length > 0 ? (
+            <button
+              className="mt-3 flex min-h-10 items-center justify-center gap-2 rounded-xl border border-[#f0d4cf] px-3 text-xs font-semibold text-[#a94338]"
+              onClick={handleDeleteNotes}
+              type="button"
+            >
+              <Trash2 aria-hidden="true" className="size-4" />
+              Supprimer le repère
+            </button>
+          ) : null}
           {status ? <p aria-live="polite" className="mt-2 text-xs text-[#526057]">{status}</p> : null}
           {error ? <p aria-live="polite" className="mt-2 text-xs text-[#a94338]">{error}</p> : null}
         </>
