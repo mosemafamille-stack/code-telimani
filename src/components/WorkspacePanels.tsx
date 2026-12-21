@@ -1,5 +1,6 @@
 import type { CourseRecord } from '../lib/supabaseClient'
 import type { UserProfile } from '../types'
+import { Volume2 } from 'lucide-react'
 
 function courseStatusLabel(status: CourseRecord['status']): string {
   const labels: Record<CourseRecord['status'], string> = {
@@ -42,7 +43,17 @@ export function CourseHistoryPanel({ courses, error, loading }: {
   )
 }
 
-export function ProfilePanel({ profile }: { profile: UserProfile }) {
+export function ProfilePanel({
+  profile,
+  onTestRideAlert,
+  isTestingRideAlert = false,
+  rideAlertError = null,
+}: {
+  profile: UserProfile
+  onTestRideAlert?: () => void
+  isTestingRideAlert?: boolean
+  rideAlertError?: string | null
+}) {
   return (
     <section aria-label="Mon profil" className="rounded-3xl border border-[#e8ebe5] bg-white p-5 shadow-sm">
       <h1 className="text-xl font-semibold text-[#1c2922]">Mon profil</h1>
@@ -54,6 +65,22 @@ export function ProfilePanel({ profile }: { profile: UserProfile }) {
           <div><dt className="font-semibold text-[#77827a]">Véhicule</dt><dd className="mt-0.5 text-[#34433a]">{profile.vehicleType === 'taxi_voiture' ? 'Taxi · voiture' : profile.vehicleType === 'moto' ? 'Télimani · moto' : 'Non défini'}</dd></div>
         ) : null}
       </dl>
+      {profile.role === 'driver' && onTestRideAlert ? (
+        <div className="mt-5 border-t border-[#e8ebe5] pt-4">
+          <button
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#dce5dc] bg-white px-4 text-sm font-semibold text-[#35443a] transition hover:bg-[#f5f8f4] disabled:cursor-wait disabled:opacity-70"
+            disabled={isTestingRideAlert}
+            onClick={onTestRideAlert}
+            type="button"
+          >
+            <Volume2 aria-hidden="true" className="size-4" />
+            {isTestingRideAlert ? 'Test de la sonnerie…' : 'Tester la sonnerie (6 s)'}
+          </button>
+          {rideAlertError ? (
+            <p aria-live="polite" className="mt-2 text-sm text-[#a94338]" role="status">{rideAlertError}</p>
+          ) : null}
+        </div>
+      ) : null}
       <p className="mt-4 text-xs text-[#77827a]">Ces informations sont affichées en lecture seule depuis votre profil existant.</p>
     </section>
   )

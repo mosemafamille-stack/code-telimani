@@ -1,6 +1,7 @@
 let audioContext: AudioContext | null = null
-let alertBuffer: AudioBuffer | null = null
-let preloadPromise: Promise<void> | null = null
+let alertSources: OscillatorNode[] = []
+let alertTimer: number | null = null
+let alertGeneration = 0
 
 function getAudioContext(): AudioContext | null {
   if (audioContext) return audioContext
@@ -14,16 +15,6 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
-async function preloadAlert(context: AudioContext): Promise<void> {
-  try {
-    const response = await fetch('/sounds/alert.mp3')
-    if (!response.ok) return
-    alertBuffer = await context.decodeAudioData(await response.arrayBuffer())
-  } catch {
-    alertBuffer = null
-  }
-}
-
 export function isAudioUnlocked(): boolean {
   return audioContext?.state === 'running'
 }
@@ -34,7 +25,6 @@ export async function unlockRideAudio(): Promise<boolean> {
 
   try {
     await context.resume()
-    if (!preloadPromise) preloadPromise = preloadAlert(context)
   } catch {
     return false
   }
@@ -42,43 +32,88 @@ export async function unlockRideAudio(): Promise<boolean> {
   return isAudioUnlocked()
 }
 
-function playTone(context: AudioContext, frequency: number, startAt: number, duration: number): void {
-  const oscillator = context.createOscillator()
-  const gain = context.createGain()
-  oscillator.type = 'sine'
-  oscillator.frequency.setValueAtTime(frequency, startAt)
-  gain.gain.setValueAtTime(0.0001, startAt)
-  gain.gain.linearRampToValueAtTime(0.18, startAt + 0.015)
-  gain.gain.setValueAtTime(0.18, startAt + duration - 0.03)
-  gain.gain.linearRampToValueAtTime(0.0001, startAt + duration)
-  oscillator.connect(gain)
-  gain.connect(context.destination)
-  oscillator.start(startAt)
-  oscillator.stop(startAt + duration)
+export function stopRideAlert(): void {
+  alertGeneration += 1
+  if (alertTimer !== null) {
+    window.clearTimeout(alertTimer)
+    alertTimer = null
+  }
+  for (const source of alertSources) {
+    try {
+      source.stop()
+      source.disconnect()
+    } catch {
+      // A source may already have stopped naturally.
+    }
+  }
+  alertSources = []
+  if (typeof navigator !== 'undefined') {
+    try {
+      navigator.vibrate?.(0)
+    } catch {
+      // Vibration is optional.
+    }
+  }
 }
 
-function playDoubleTone(context: AudioContext): void {
-  const startAt = context.currentTime + 0.02
-  playTone(context, 880, startAt, 0.2)
-  playTone(context, 660, startAt + 0.3, 0.25)
+function scheduleRing(context: AudioContext): void {
+  const generation = alertGeneration
+  const startAt = context.currentTime
+  const durations = { tone: 0.6, finalTone: 0.75, interval: 0.75 }
+
+  for (let pulse = 0; pulse < 8; pulse += 1) {
+    const pulseStart = startAt + pulse * durations.interval
+    const pulseEnd = pulseStart + (pulse === 7 ? durations.finalTone : durations.tone)
+    for (const [frequency, type, volume] of [
+      [pulse % 2 === 0 ? 440 : 480, 'sawtooth', 0.34],
+      [pulse % 2 === 0 ? 660 : 620, 'triangle', 0.28],
+    ] as const) {
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      oscillator.type = type
+      oscillator.frequency.setValueAtTime(frequency, pulseStart)
+      gain.gain.setValueAtTime(0.0001, pulseStart)
+      gain.gain.linearRampToValueAtTime(volume, pulseStart + 0.025)
+      gain.gain.setValueAtTime(volume, pulseEnd - 0.035)
+      gain.gain.linearRampToValueAtTime(0.0001, pulseEnd)
+      oscillator.connect(gain)
+      gain.connect(context.destination)
+      oscillator.start(pulseStart)
+      oscillator.stop(pulseEnd)
+      oscillator.onended = () => {
+        oscillator.disconnect()
+        gain.disconnect()
+        if (generation === alertGeneration) {
+          alertSources = alertSources.filter((activeSource) => activeSource !== oscillator)
+        }
+      }
+      alertSources.push(oscillator)
+    }
+  }
+
+  alertTimer = window.setTimeout(stopRideAlert, 6_000)
 }
 
 export async function playRideAlertTest(): Promise<void> {
+  stopRideAlert()
+  const generation = alertGeneration
   const context = getAudioContext()
   if (!context) return
 
   try {
     if (context.state !== 'running') await context.resume()
-    if (context.state === 'running') playTone(context, 880, context.currentTime + 0.02, 0.16)
+    if (generation === alertGeneration && context.state === 'running') scheduleRing(context)
   } catch {
     return
   }
 }
 
 export async function playNewRideAlert(): Promise<void> {
+  stopRideAlert()
+  const generation = alertGeneration
   if (typeof navigator !== 'undefined') {
     try {
-      navigator.vibrate?.([300, 150, 300, 150, 400])
+      navigator.vibrate?.([500, 200, 500, 200, 500, 200, 500, 200, 500])
     } catch {
       // Vibration is optional and must not prevent the sound alert.
     }
@@ -89,26 +124,8 @@ export async function playNewRideAlert(): Promise<void> {
 
   try {
     if (context.state !== 'running') await context.resume()
-    if (!preloadPromise) preloadPromise = preloadAlert(context)
-
-    if (context.state === 'running' && alertBuffer) {
-      try {
-        const source = context.createBufferSource()
-        source.buffer = alertBuffer
-        source.connect(context.destination)
-        source.start()
-        return
-      } catch {
-        alertBuffer = null
-      }
-    }
-
-    playDoubleTone(context)
+    if (generation === alertGeneration && context.state === 'running') scheduleRing(context)
   } catch {
-    try {
-      playDoubleTone(context)
-    } catch {
-      return
-    }
+    return
   }
 }

@@ -53,7 +53,13 @@ import { CourseHistoryPanel, ProfilePanel } from './components/WorkspacePanels'
 import { useColorMode } from './hooks/useColorMode'
 import { getTransitionForQueuedAction, isNetworkFailure, useOfflineQueue } from './hooks/useOfflineQueue'
 import './styles/accessibility-themes.css'
-import { isAudioUnlocked, playNewRideAlert, playRideAlertTest, unlockRideAudio } from './utils/rideAlert'
+import {
+  isAudioUnlocked,
+  playNewRideAlert,
+  playRideAlertTest,
+  stopRideAlert,
+  unlockRideAudio,
+} from './utils/rideAlert'
 import type { CourseStatus, RideRoute, UserProfile, UserRole, VehicleType } from './types'
 
 const profileStorageKey = 'code-telimani-profile'
@@ -430,6 +436,8 @@ function App() {
   const [rideAlertAudioUnlocked, setRideAlertAudioUnlocked] = useState(isAudioUnlocked)
   const [isUnlockingRideAudio, setIsUnlockingRideAudio] = useState(false)
   const [driverAlertError, setDriverAlertError] = useState<string | null>(null)
+  const [driverOnline, setDriverOnline] = useState(false)
+  const previousDriverOnlineProfileId = useRef(profileState.profile?.id ?? null)
   const [dismissedDriverCourseIds, setDismissedDriverCourseIds] = useState<string[]>([])
   const [clientCourse, setClientCourse] = useState<CourseRecord | null>(null)
   const [clientCourseError, setClientCourseError] = useState<string | null>(null)
@@ -528,6 +536,14 @@ function App() {
     executeQueuedCourseAction,
     applyQueuedCourse,
   )
+
+  useEffect(() => {
+    if (!isDriverWorkspace || previousDriverOnlineProfileId.current !== profileState.profile?.id) {
+      stopRideAlert()
+      setDriverOnline(false)
+    }
+    previousDriverOnlineProfileId.current = profileState.profile?.id ?? null
+  }, [isDriverWorkspace, profileState.profile?.id])
 
   useEffect(() => {
     const clientId = profileState.profile?.id
@@ -1071,7 +1087,7 @@ function App() {
           } else {
             const newCourses = pendingCourses.filter((course) => !seenPendingRideIds.current.has(course.id))
             pendingCourses.forEach((course) => seenPendingRideIds.current.add(course.id))
-            if (newCourses.length > 0) void playNewRideAlert()
+            if (newCourses.length > 0 && driverOnline) void playNewRideAlert()
           }
           setDriverCourses(courses)
           setDriverCoursesError(null)
@@ -1101,7 +1117,7 @@ function App() {
       window.clearInterval(pollId)
       unsubscribe()
     }
-  }, [driverSubscriptionActive, driverVehicleType, isDriverWorkspace, profileState.profile, driverRefreshKey])
+  }, [driverOnline, driverSubscriptionActive, driverVehicleType, isDriverWorkspace, profileState.profile, driverRefreshKey])
 
   useEffect(() => {
     const driverId = profileState.profile?.id
@@ -1204,13 +1220,15 @@ function App() {
       !driverId ||
       !driverVehicleType ||
       authenticatedProfileId !== driverId ||
-      (!subscriptionActive && !course)
+      ((!subscriptionActive || !driverOnline) && !course)
     ) {
       setDriverGpsActive(false)
       setDriverGpsWarning(
         isDriverWorkspace && !subscriptionActive
           ? 'Abonnement requis pour passer en ligne. Activez-le ci-dessus.'
-          : null,
+          : isDriverWorkspace && !driverOnline && !course
+            ? 'Passez en ligne pour partager votre position et recevoir des demandes.'
+            : null,
       )
       setDriverPosition(null)
       setDriverGpsAccuracy(null)
@@ -1228,7 +1246,7 @@ function App() {
       setDriverGpsAccuracy(position.coords.accuracy)
       setDriverGpsWarning(null)
       const updates: Promise<void>[] = []
-      if (subscriptionActive) {
+      if (subscriptionActive && driverOnline) {
         updates.push(updateDriverPresence(latitude, longitude, driverVehicleType))
       }
       if (course) {
@@ -1256,7 +1274,7 @@ function App() {
       if (gpsRefresh.current === gpsWatcher.refresh) gpsRefresh.current = null
       gpsWatcher.stop()
     }
-  }, [authenticatedProfileId, driverActiveCourse?.id, driverActiveCourse?.status, driverSubscriptionActive, driverVehicleType, isDriverWorkspace, profileState.profile?.id])
+  }, [authenticatedProfileId, driverActiveCourse?.id, driverActiveCourse?.status, driverOnline, driverSubscriptionActive, driverVehicleType, isDriverWorkspace, profileState.profile?.id])
 
   useEffect(() => {
     const clientId = profileState.profile?.id
@@ -1563,22 +1581,46 @@ function App() {
 
   async function handleRideAlertButton(): Promise<void> {
     setDriverAlertError(null)
-    if (isAudioUnlocked()) {
-      setRideAlertAudioUnlocked(true)
-      await playNewRideAlert()
-      return
-    }
-
     setIsUnlockingRideAudio(true)
     try {
       const unlocked = await unlockRideAudio()
       const audioIsReady = unlocked && isAudioUnlocked()
       setRideAlertAudioUnlocked(audioIsReady)
       if (!audioIsReady) {
-        setDriverAlertError('Le son ne peut pas être activé sur cet appareil. Les vibrations restent disponibles si elles sont prises en charge.')
+        setDriverAlertError('Le son ne peut pas être activé sur cet appareil. Vérifiez les autorisations audio du navigateur.')
         return
       }
       await playRideAlertTest()
+    } finally {
+      setIsUnlockingRideAudio(false)
+    }
+  }
+
+  async function handleDriverOnlineToggle(): Promise<void> {
+    if (driverOnline) {
+      stopRideAlert()
+      setDriverOnline(false)
+      return
+    }
+    if (!driverSubscriptionActive) return
+
+    setDriverAlertError(null)
+    setIsUnlockingRideAudio(true)
+    try {
+      const unlocked = await unlockRideAudio()
+      setRideAlertAudioUnlocked(unlocked && isAudioUnlocked())
+      if (!unlocked) {
+        setDriverAlertError('Le son n’a pas pu être activé. Autorisez le son du navigateur pour entendre les demandes.')
+      }
+      setDriverOnline(true)
+      gpsRefresh.current?.()
+      if (driverCourses.some((course) =>
+        course.clientId !== profileState.profile?.id &&
+        course.status === 'en_attente' &&
+        course.vehicleType === driverVehicleType,
+      )) {
+        void playNewRideAlert()
+      }
     } finally {
       setIsUnlockingRideAudio(false)
     }
@@ -2000,6 +2042,19 @@ function App() {
             </div>
             <div className="flex flex-col items-start gap-1">
               <button
+                aria-pressed={driverOnline}
+                className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-sm font-bold transition disabled:cursor-wait disabled:opacity-60 ${driverOnline ? 'border-[#f0d4cf] bg-[#fff3f0] text-[#a94338]' : 'border-[#b8dfc4] bg-[#edf8f0] text-[#236844]'}`}
+                disabled={isUnlockingRideAudio || (!subscriptionActive && !driverOnline)}
+                onClick={() => void handleDriverOnlineToggle()}
+                type="button"
+              >
+                {isUnlockingRideAudio
+                  ? 'Activation…'
+                  : driverOnline
+                    ? 'Passer hors ligne'
+                    : 'Passer en ligne'}
+              </button>
+              <button
                 aria-pressed={rideAlertAudioUnlocked}
                 className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-60 ${rideAlertAudioUnlocked ? 'border-[#b8dfc4] bg-[#edf8f0] text-[#236844] hover:bg-[#e2f3e7]' : 'border-[#e8ebe5] bg-white text-[#526057] hover:bg-[#f3f6f1]'}`}
                 disabled={isUnlockingRideAudio}
@@ -2010,14 +2065,26 @@ function App() {
                 {isUnlockingRideAudio
                   ? 'Activation du son…'
                   : rideAlertAudioUnlocked
-                    ? 'Son des courses actif · Tester'
-                    : 'Activer le son des courses'}
+                    ? 'Tester la sonnerie (6 s)'
+                    : 'Tester et activer le son'}
               </button>
               {driverAlertError ? (
                 <p aria-live="polite" className="max-w-xs text-xs text-[#a34832]" role="status">{driverAlertError}</p>
               ) : null}
             </div>
           </section>
+          {!subscriptionActive && !isVerifiedAdmin ? (
+            <section className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f1dfb8] bg-[#fff9eb] p-4">
+              <p className="text-sm font-bold text-[#785c26]">Payez votre abonnement pour avoir des clients</p>
+              <button
+                className="min-h-10 rounded-xl bg-[#24845c] px-4 text-sm font-bold text-white transition hover:bg-[#1c714d]"
+                onClick={() => document.getElementById('driver-subscription-options')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                type="button"
+              >
+                Voir les options Orange Money / Wave
+              </button>
+            </section>
+          ) : null}
           {isVerifiedAdmin ? (
             <label className="mb-5 block max-w-sm">
               <span className="mb-1.5 block text-sm font-semibold text-[#35443a]">Véhicule conducteur à utiliser</span>
@@ -2219,7 +2286,12 @@ function App() {
               profile={profileState.profile}
             />
           ) : activeTab === 'Profil' ? (
-            <ProfilePanel profile={profileState.profile} />
+            <ProfilePanel
+              isTestingRideAlert={isUnlockingRideAudio}
+              onTestRideAlert={() => void handleRideAlertButton()}
+              profile={profileState.profile}
+              rideAlertError={driverAlertError}
+            />
           ) : (
             <section aria-label="Carte GPS conducteur" className="flex min-h-[calc(100dvh-220px)] flex-col" role="tabpanel">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

@@ -5,6 +5,7 @@ import type { CourseRecord } from '../lib/supabaseClient'
 import type { CourseStatus, VehicleType } from '../types'
 import { CourseContactActions } from './CourseContactActions'
 import { PickupMediaNote } from './PickupMediaNote'
+import { stopRideAlert } from '../utils/rideAlert'
 
 export type DriverRideRequestData = {
   clientName: string
@@ -56,6 +57,7 @@ export function DriverRideRequest({
   const titleId = `ride-request-title-${requestId}`
 
   async function handleAction(action: DriverRideRequestAction) {
+    if (action === 'accept' || action === 'decline') stopRideAlert()
     setIsUpdating(true)
     setActionError(null)
     try {
