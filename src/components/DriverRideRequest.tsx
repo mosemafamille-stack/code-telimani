@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { Bike, CarFront, Check, MapPin, Phone, X } from 'lucide-react'
+import { Bike, CarFront, Check, MapPin, X } from 'lucide-react'
 import { PriceNegotiationChat } from './PriceNegotiationChat'
 import type { CourseRecord } from '../lib/supabaseClient'
 import type { CourseStatus, VehicleType } from '../types'
+import { CourseContactActions } from './CourseContactActions'
+import { PickupMediaNote } from './PickupMediaNote'
 
 export type DriverRideRequestData = {
   clientName: string
@@ -13,7 +15,7 @@ export type DriverRideRequestData = {
   vehicleType: VehicleType
 }
 
-export type DriverRideRequestAction = 'accept' | 'decline' | 'start' | 'finish'
+export type DriverRideRequestAction = 'accept' | 'decline' | 'arrived' | 'start' | 'finish'
 
 type DriverRideRequestProps = {
   requestId: string
@@ -28,6 +30,8 @@ type DriverRideRequestProps = {
   onAction: (action: DriverRideRequestAction) => Promise<void>
   onReadyForNext: () => void
   onCourseAccepted: (course: CourseRecord) => void
+  queuedAction?: DriverRideRequestAction | null
+  arrivedLocally?: boolean
 }
 
 export function DriverRideRequest({
@@ -43,11 +47,12 @@ export function DriverRideRequest({
   onAction,
   onReadyForNext,
   onCourseAccepted,
+  queuedAction = null,
+  arrivedLocally = false,
 }: DriverRideRequestProps) {
   const [isUpdating, setIsUpdating] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const price = new Intl.NumberFormat('fr-FR').format(request.priceFcfa)
-  const normalizedPhone = request.clientPhone.replace(/[^\d+]/g, '')
   const titleId = `ride-request-title-${requestId}`
 
   async function handleAction(action: DriverRideRequestAction) {
@@ -128,7 +133,7 @@ export function DriverRideRequest({
         <div className="mt-6 grid grid-cols-2 gap-3">
           <button
             className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#23834f] px-3 text-sm font-bold text-white shadow-[0_6px_14px_rgba(35,131,79,0.18)] transition hover:bg-[#1b7042] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23834f] active:translate-y-px disabled:cursor-wait disabled:opacity-70"
-            disabled={isUpdating || acceptanceBlocked}
+            disabled={isUpdating || acceptanceBlocked || Boolean(queuedAction)}
             onClick={() => void handleAction('accept')}
             type="button"
           >
@@ -137,7 +142,7 @@ export function DriverRideRequest({
           </button>
           <button
             className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#c7463b] px-3 text-sm font-bold text-white shadow-[0_6px_14px_rgba(199,70,59,0.15)] transition hover:bg-[#ad382f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c7463b] active:translate-y-px disabled:cursor-wait disabled:opacity-70"
-            disabled={isUpdating}
+            disabled={isUpdating || Boolean(queuedAction)}
             onClick={() => void handleAction('decline')}
             type="button"
           >
@@ -161,16 +166,19 @@ export function DriverRideRequest({
 
       {status === 'acceptee' ? (
         <div aria-live="polite" className="mt-5 space-y-3">
-          <a
-            className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#23834f] px-4 text-sm font-bold text-white shadow-[0_6px_14px_rgba(35,131,79,0.18)] transition hover:bg-[#1b7042] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23834f]"
-            href={`tel:${normalizedPhone}`}
+          <CourseContactActions phone={request.clientPhone} role="driver" />
+          <button
+            aria-pressed={arrivedLocally}
+            className={`flex min-h-12 w-full items-center justify-center rounded-xl border px-4 text-sm font-semibold ${arrivedLocally ? 'border-[#b8dfc4] bg-[#edf8f0] text-[#236844]' : 'border-[#d7e5d9] text-[#236844]'}`}
+            onClick={() => void handleAction('arrived')}
+            disabled={Boolean(queuedAction)}
+            type="button"
           >
-            <Phone aria-hidden="true" className="size-4" />
-            Appeler le client
-          </a>
+            {arrivedLocally ? 'Arrivée signalée sur cet appareil' : 'Je suis arrivé · repère local'}
+          </button>
           <button
             className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#23834f] px-4 text-sm font-bold text-white shadow-[0_6px_14px_rgba(35,131,79,0.18)] transition hover:bg-[#1b7042] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23834f] disabled:cursor-wait disabled:opacity-70"
-            disabled={isUpdating}
+            disabled={isUpdating || Boolean(queuedAction)}
             onClick={() => void handleAction('start')}
             type="button"
           >
@@ -179,6 +187,7 @@ export function DriverRideRequest({
               : <Bike aria-hidden="true" className="size-4" />}
             Démarrer la course
           </button>
+          <PickupMediaNote courseId={requestId} profileId={driverId} role="driver" />
         </div>
       ) : null}
 
@@ -189,14 +198,20 @@ export function DriverRideRequest({
           </p>
           <button
             className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#24845c] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,132,92,0.2)] transition hover:bg-[#1c714d] disabled:cursor-wait disabled:opacity-70"
-            disabled={isUpdating}
+            disabled={isUpdating || Boolean(queuedAction)}
             onClick={() => void handleAction('finish')}
             type="button"
           >
             <Check aria-hidden="true" className="size-4" />
             Terminer la course &amp; Encaisser {price} FCFA
           </button>
+          <PickupMediaNote courseId={requestId} profileId={driverId} role="driver" />
         </div>
+      ) : null}
+      {queuedAction ? (
+        <p aria-live="polite" className="mt-3 rounded-xl border border-[#f1dfb8] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#785c26]">
+          {queuedAction === 'accept' ? 'Acceptation en attente de synchronisation…' : queuedAction === 'start' ? 'Démarrage en attente de synchronisation…' : 'Fin de course en attente de synchronisation…'}
+        </p>
       ) : null}
 
       {status === 'terminee' ? (

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, ChevronDown, Download, LogOut, MapPin, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, Download, LogOut, MapPin, Moon, Sun, X } from 'lucide-react'
+import type { ColorMode } from '../hooks/useColorMode'
 
 type HeaderProps = {
   onLogout: () => void
@@ -13,6 +14,8 @@ type HeaderProps = {
   canUseClientWorkspace?: boolean
   canUseDriverWorkspace?: boolean
   onSwitchWorkspace?: (mode: 'client' | 'driver') => Promise<void>
+  colorMode?: ColorMode
+  onColorModeChange?: (mode: ColorMode) => void
 }
 
 function getInstallGuide() {
@@ -39,6 +42,8 @@ export function Header({
   canUseClientWorkspace = false,
   canUseDriverWorkspace = false,
   onSwitchWorkspace,
+  colorMode = 'auto',
+  onColorModeChange,
 }: HeaderProps) {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -108,7 +113,7 @@ export function Header({
   }
 
   return (
-    <header className="border-b border-[#e9ece6] bg-white">
+    <header className="relative z-10 border-b border-[#e9ece6] bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-[68px] max-w-[1240px] items-center justify-between px-4 sm:h-[76px] sm:px-6 lg:px-8">
         <a aria-label="Code Télimani, accueil" className="text-[1.2rem] font-bold tracking-[-0.055em] text-[#1d3327] sm:text-[1.35rem]" href="#">
           Code <span className="text-[#24845c]">Télimani</span>
@@ -124,6 +129,26 @@ export function Header({
         </button>
 
         <div className="flex items-center gap-2">
+          {onColorModeChange ? (
+            <label className="flex min-h-10 items-center gap-1.5 rounded-full border border-[#e8ebe5] bg-white px-2.5 text-xs font-semibold text-[#526057]">
+              {colorMode === 'dark' ? <Moon aria-hidden="true" className="size-4 text-[#24845c]" /> : <Sun aria-hidden="true" className="size-4 text-[#24845c]" />}
+              <span className="sr-only">Mode d’affichage</span>
+              <select
+                aria-label="Mode d’affichage"
+                className="max-w-[82px] bg-transparent outline-none"
+                onChange={(event) => {
+                  if (event.target.value === 'auto' || event.target.value === 'sun' || event.target.value === 'dark') {
+                    onColorModeChange(event.target.value)
+                  }
+                }}
+                value={colorMode}
+              >
+                <option value="auto">Auto</option>
+                <option value="sun">Soleil</option>
+                <option value="dark">Sombre</option>
+              </select>
+            </label>
+          ) : null}
           {showInstallButton ? (
             <button
               aria-label="Installer l'application"

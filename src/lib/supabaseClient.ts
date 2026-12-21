@@ -114,6 +114,74 @@ function getSupabaseClient(): SupabaseClient {
   return supabaseClient
 }
 
+export type CoursePickupMedia = {
+  path: string
+  signedUrl: string
+}
+
+export async function uploadCoursePickupMedia(
+  courseId: string,
+  ownerId: string,
+  file: File,
+): Promise<CoursePickupMedia> {
+  const bucketName = import.meta.env.VITE_SUPABASE_COURSE_MEDIA_BUCKET?.trim()
+  if (!bucketName) {
+    throw new Error('Aucun bucket de médias n’est configuré ; la note reste enregistrée sur cet appareil.')
+  }
+  const safeExtension = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin'
+  const path = `pickup-notes/${courseId}/${ownerId}/${crypto.randomUUID()}.${safeExtension}`
+  const bucket = getSupabaseClient().storage.from(bucketName)
+  const { error: uploadError } = await bucket.upload(path, file, {
+    contentType: file.type || 'application/octet-stream',
+    upsert: false,
+  })
+  if (uploadError) {
+    throw new Error(`L’envoi du repère vers Supabase Storage a échoué : ${uploadError.message}`)
+  }
+  const { data, error } = await bucket.createSignedUrl(path, 60 * 60 * 24)
+  if (error || !data?.signedUrl) {
+    throw new Error(`Le repère a été envoyé, mais son lien de partage n’a pas pu être créé${error?.message ? ` : ${error.message}` : '.'}`)
+  }
+  return { path, signedUrl: data.signedUrl }
+}
+
+export async function getCoursePickupMedia(courseId: string): Promise<CoursePickupMedia[]> {
+  const bucketName = import.meta.env.VITE_SUPABASE_COURSE_MEDIA_BUCKET?.trim()
+  if (!bucketName) return []
+  const bucket = getSupabaseClient().storage.from(bucketName)
+  const { data, error } = await bucket.list(`pickup-notes/${courseId}`, {
+    limit: 20,
+    sortBy: { column: 'created_at', order: 'desc' },
+  })
+  if (error) {
+    throw new Error(`Le chargement des repères partagés a échoué : ${error.message}`)
+  }
+  if (!data) return []
+
+  const media: CoursePickupMedia[] = []
+  const ownerFolders = data.filter((item) => item.id === null && item.name)
+  for (const ownerFolder of ownerFolders) {
+    const ownerPath = `pickup-notes/${courseId}/${ownerFolder.name}`
+    const { data: files, error: filesError } = await bucket.list(ownerPath, {
+      limit: 20,
+      sortBy: { column: 'created_at', order: 'desc' },
+    })
+    if (filesError) {
+      throw new Error(`Le chargement des repères partagés a échoué : ${filesError.message}`)
+    }
+    for (const file of files ?? []) {
+      if (!file.name || file.id === null) continue
+      const path = `${ownerPath}/${file.name}`
+      const { data: signed, error: signedError } = await bucket.createSignedUrl(path, 60 * 60)
+      if (signedError) {
+        throw new Error(`La création du lien du repère a échoué : ${signedError.message}`)
+      }
+      if (signed?.signedUrl) media.push({ path, signedUrl: signed.signedUrl })
+    }
+  }
+  return media
+}
+
 function getAuthEmail(phone: string): string {
   if (!/^\+223\d{8}$/.test(phone)) {
     throw new Error('Saisissez un numéro malien valide.')
@@ -1243,6 +1311,22 @@ export async function getClientCourse(courseId: string, clientId: string): Promi
   }
 
   return data ? mapCourse(data) : null
+}
+
+export async function getClientCourseHistory(clientId: string): Promise<CourseRecord[]> {
+  const { data, error } = await getSupabaseClient()
+    .from('courses')
+    .select(courseColumns)
+    .eq('client_id', clientId)
+    .limit(50)
+
+  if (error) {
+    throw new Error(`Le chargement de l’historique des courses a échoué : ${error.message}`)
+  }
+  if (!Array.isArray(data)) {
+    throw new Error('Supabase a renvoyé un historique de courses invalide.')
+  }
+  return data.map(mapCourse).filter((course) => course.status !== 'en_attente')
 }
 
 export async function getCourseOffers(courseId: string): Promise<CourseOfferRecord[]> {

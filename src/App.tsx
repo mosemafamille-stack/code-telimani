@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { House, Map, Volume2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Volume2 } from 'lucide-react'
 import { Header } from './components/Header'
+import { MapBackground } from './components/MapBackground'
 import { LiveMapTracking } from './components/LiveMapTracking'
 import { RideForm } from './components/RideForm'
 import { BottomNav } from './components/BottomNav'
@@ -21,6 +22,7 @@ import {
   expirePendingCourse,
   findUserProfile,
   getClientCourse,
+  getClientCourseHistory,
   getCourseDriverPresence,
   getCourseDriverContact,
   getDriverCourse,
@@ -46,6 +48,11 @@ import {
 import type { GeoPoint } from './lib/africanGeocoder'
 import { PriceNegotiationChat } from './components/PriceNegotiationChat'
 import { ReferralProgramCard } from './components/ReferralProgramCard'
+import { NetworkStatusBanner } from './components/NetworkStatusBanner'
+import { CourseHistoryPanel, ProfilePanel } from './components/WorkspacePanels'
+import { useColorMode } from './hooks/useColorMode'
+import { getTransitionForQueuedAction, isNetworkFailure, useOfflineQueue } from './hooks/useOfflineQueue'
+import './styles/accessibility-themes.css'
 import { isAudioUnlocked, playNewRideAlert, playRideAlertTest, unlockRideAudio } from './utils/rideAlert'
 import type { CourseStatus, RideRoute, UserProfile, UserRole, VehicleType } from './types'
 
@@ -53,6 +60,7 @@ const profileStorageKey = 'code-telimani-profile'
 const referralStorageKey = 'telimani_referral_code'
 const clientCourseStorageKey = 'code-telimani-active-course'
 const clientCourseDeadlineStorageKey = 'code-telimani-course-deadline'
+const arrivedCourseStorageKey = 'code-telimani-arrived-courses'
 const clientCourseTimeoutMs = 90_000
 const nearbyDriverRadiusKm = 5
 const nearbyDriverSearchRadiiKm = [2, 3, nearbyDriverRadiusKm]
@@ -410,7 +418,7 @@ function App() {
   const [accountLinkRequired, setAccountLinkRequired] = useState(false)
   const [adminView, setAdminView] = useState<AdminView>('admin')
   const [adminVehicleType, setAdminVehicleType] = useState<VehicleType>('moto')
-  const [activeTab, setActiveTab] = useState('Accueil')
+  const [activeTab, setActiveTab] = useState('Course')
   const [acceptedDestination, setAcceptedDestination] = useState<string | null>(null)
   const [driverCourses, setDriverCourses] = useState<CourseRecord[]>([])
   const [driverCoursesError, setDriverCoursesError] = useState<string | null>(null)
@@ -445,6 +453,25 @@ function App() {
     isSearching: false,
     locationSource: null,
   })
+  const [routePreview, setRoutePreview] = useState<{
+    from: string
+    to: string
+    fromCoordinates: GeoPoint | null
+    toCoordinates: GeoPoint | null
+  } | null>(null)
+  const [isRideSheetCollapsed, setIsRideSheetCollapsed] = useState(false)
+  const [clientHistory, setClientHistory] = useState<CourseRecord[]>([])
+  const [clientHistoryError, setClientHistoryError] = useState<string | null>(null)
+  const [isLoadingClientHistory, setIsLoadingClientHistory] = useState(false)
+  const [arrivedCourseIds, setArrivedCourseIds] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(window.localStorage.getItem(arrivedCourseStorageKey) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((courseId): courseId is string => typeof courseId === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const [colorMode, setColorMode] = useColorMode()
   const [clientNotification, setClientNotification] = useState<ClientCourseNotification | null>(null)
   const lastObservedCourseStatus = useRef<{ courseId: string; status: CourseStatus; driverId: string | null } | null>(null)
   const lastNotifiedStatus = useRef<{ courseId: string; status: CourseStatus } | null>(null)
@@ -466,6 +493,60 @@ function App() {
     profileState.profile?.role === 'admin' ||
     (profileState.profile ? isDriverSubscriptionActive(profileState.profile, clockNow) : false)
   )
+  const executeQueuedCourseAction = useCallback(async (item: { courseId: string; driverId: string; action: 'accept' | 'start' | 'finish' }) => {
+    const { currentStatus, nextStatus } = getTransitionForQueuedAction(item.action)
+    if (item.action === 'accept') {
+      try {
+        return await transitionCourse(item.courseId, currentStatus, nextStatus, item.driverId)
+      } catch (error) {
+        const latestCourse = await getDriverCourse(item.courseId, item.driverId)
+        if (latestCourse?.status === nextStatus && latestCourse.driverId === item.driverId) return latestCourse
+        throw error
+      }
+    }
+    const latestCourse = await getDriverCourse(item.courseId, item.driverId)
+    if (!latestCourse) throw new Error('La course n’est plus attribuée à ce conducteur.')
+    if (
+      latestCourse.status === nextStatus &&
+      latestCourse.driverId === item.driverId
+    ) return latestCourse
+    if (latestCourse.status !== currentStatus) {
+      throw new Error('Le statut de la course a changé pendant la coupure. Vérifiez la course avant de réessayer.')
+    }
+    return transitionCourse(item.courseId, currentStatus, nextStatus, item.driverId)
+  }, [])
+  const applyQueuedCourse = useCallback((course: CourseRecord) => {
+    setDriverCourses((currentCourses) => currentCourses.map((currentCourse) =>
+      currentCourse.id === course.id ? course : currentCourse,
+    ))
+    if (course.status === 'acceptee' || course.status === 'en_cours') {
+      setAcceptedDestination(course.destination)
+    }
+  }, [])
+  const offlineQueue = useOfflineQueue(
+    profileState.profile?.id ?? null,
+    executeQueuedCourseAction,
+    applyQueuedCourse,
+  )
+
+  useEffect(() => {
+    const clientId = profileState.profile?.id
+    if (!isClientWorkspace || activeTab !== 'Historique' || !clientId) return
+    let active = true
+    setIsLoadingClientHistory(true)
+    void getClientCourseHistory(clientId).then((courses) => {
+      if (!active) return
+      setClientHistory(courses)
+      setClientHistoryError(null)
+    }).catch((error: unknown) => {
+      if (active) setClientHistoryError(error instanceof Error ? error.message : 'Le chargement de l’historique a échoué.')
+    }).finally(() => {
+      if (active) setIsLoadingClientHistory(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [activeTab, isClientWorkspace, profileState.profile?.id])
   const [isRestoringClientCourse, setIsRestoringClientCourse] = useState(() => {
     if (
       !profileState.profile ||
@@ -1417,7 +1498,7 @@ function App() {
 
   function handleAdminViewChange(view: AdminView): void {
     setAdminView(view)
-    setActiveTab('Accueil')
+    setActiveTab('Course')
     if (view !== 'client') return
     try {
       setIsRestoringClientCourse(window.localStorage.getItem(clientCourseStorageKey) !== null)
@@ -1469,7 +1550,7 @@ function App() {
     }
 
     setActiveWorkspace(mode)
-    setActiveTab('Accueil')
+    setActiveTab('Course')
     if (mode === 'client') {
       try {
         setIsRestoringClientCourse(window.localStorage.getItem(clientCourseStorageKey) !== null)
@@ -1783,7 +1864,10 @@ function App() {
           onInstall={handleInstallApp}
           onLinkAccount={handleLinkProfilePassword}
           onLogout={handleLogout}
+          colorMode={colorMode}
+          onColorModeChange={setColorMode}
         />
+        <NetworkStatusBanner />
         <AdminViewSwitcher
           adminName={adminName}
           activeView={adminView}
@@ -1884,7 +1968,13 @@ function App() {
           onLinkAccount={handleLinkProfilePassword}
           onLogout={handleLogout}
           onSwitchWorkspace={handleWorkspaceSwitch}
+          colorMode={colorMode}
+          onColorModeChange={setColorMode}
         />
+        <NetworkStatusBanner hasNetworkError={!navigator.onLine || Boolean(offlineQueue.syncError)} />
+        {offlineQueue.syncError ? (
+          <p aria-live="polite" className="relative z-10 mx-auto max-w-[1240px] px-4 py-2 text-sm text-[#a94338]">{offlineQueue.syncError}</p>
+        ) : null}
         {isVerifiedAdmin ? (
           <AdminViewSwitcher
             adminName={adminName}
@@ -1892,7 +1982,7 @@ function App() {
             onChange={handleAdminViewChange}
           />
         ) : null}
-        <main className="mx-auto w-full max-w-[1240px] px-4 pb-10 pt-5 sm:px-6 sm:pt-8 lg:px-8">
+        <main className="relative z-10 mx-auto w-full max-w-[1240px] px-4 pb-28 pt-5 sm:px-6 sm:pt-8 lg:px-8">
           {profileState.storageError ? (
             <p aria-live="polite" className="mb-4 rounded-xl border border-[#f0d4cb] bg-[#fff5f1] px-3.5 py-3 text-sm text-[#a34832]">
               {profileState.storageError}
@@ -1952,29 +2042,7 @@ function App() {
             />
           )}
 
-          <nav aria-label="Navigation conducteur" className="mb-5 flex gap-2 rounded-2xl border border-[#e8ebe5] bg-white p-1.5 sm:mb-7" role="tablist">
-            {[
-              { label: 'Accueil', Icon: House },
-              { label: 'GPS Map', Icon: Map },
-            ].map(({ label, Icon }) => {
-              const isActive = activeTab === label
-              return (
-                <button
-                  aria-selected={isActive}
-                  className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${isActive ? 'bg-[#24845c] text-white shadow-sm' : 'text-[#66766a] hover:bg-[#f3f6f1]'}`}
-                  key={label}
-                  onClick={() => setActiveTab(label)}
-                  role="tab"
-                  type="button"
-                >
-                  <Icon aria-hidden="true" className="size-4" />
-                  {label}
-                </button>
-              )
-            })}
-          </nav>
-
-          {activeTab === 'Accueil' ? (
+          {activeTab === 'Course' ? (
             <section aria-label="Accueil conducteur" role="tabpanel">
               <section aria-label="Statut GPS conducteur" className="mb-5 grid gap-3 rounded-2xl border border-[#e8ebe5] bg-white p-4 sm:grid-cols-2">
                 <p className="text-sm text-[#526057]">
@@ -1996,6 +2064,11 @@ function App() {
                   <p className="text-sm text-[#77827a]">Aucune course GPS active.</p>
                 )}
               </section>
+              {driverActiveCourse ? (
+                <div className="mb-5 flex min-h-[min(48vh,420px)] flex-col overflow-hidden rounded-3xl border border-[#e1e8de] bg-white">
+                  {driverLiveMap}
+                </div>
+              ) : null}
 
               <div className="space-y-4">
                 {driverCoursesError ? (
@@ -2046,6 +2119,8 @@ function App() {
                       acceptanceBlocked={Boolean(acceptanceBlockedMessage)}
                       acceptanceBlockedMessage={acceptanceBlockedMessage}
                       distanceLabel={distanceKm === null ? null : formatPickupDistance(distanceKm)}
+                      queuedAction={offlineQueue.getQueuedAction(course.id)}
+                      arrivedLocally={arrivedCourseIds.includes(course.id)}
                       onAction={async (action: DriverRideRequestAction) => {
                         const driverId = profileState.profile?.id
                         if (action === 'decline') {
@@ -2059,6 +2134,18 @@ function App() {
                           return
                         }
                         if (!driverId) throw new Error('Identifiant du conducteur manquant.')
+                        if (action === 'arrived') {
+                          const nextArrivedIds = [...new Set([...arrivedCourseIds, course.id])]
+                          setArrivedCourseIds(nextArrivedIds)
+                          try {
+                            window.localStorage.setItem(arrivedCourseStorageKey, JSON.stringify(nextArrivedIds))
+                          } catch (error) {
+                            setDriverCoursesError(error instanceof Error
+                              ? `L’arrivée est signalée à l’écran, mais n’a pas pu être mémorisée : ${error.message}`
+                              : 'L’arrivée est signalée à l’écran, mais n’a pas pu être mémorisée.')
+                          }
+                          return
+                        }
                         if (action === 'accept') {
                           if (course.clientId === driverId) {
                             throw new Error('Vous ne pouvez pas accepter votre propre course.')
@@ -2067,25 +2154,35 @@ function App() {
                             throw new Error('Votre abonnement est expiré ou inactif. Activez-le pour accepter cette course.')
                           }
                         }
+                        if (!navigator.onLine) {
+                          offlineQueue.enqueue(course.id, action)
+                          return
+                        }
                         const transitions = {
                           accept: ['en_attente', 'acceptee'],
                           start: ['acceptee', 'en_cours'],
                           finish: ['en_cours', 'terminee'],
                         } as const
                         const [currentStatus, nextStatus] = transitions[action]
-                        const updatedCourse = await transitionCourse(
-                          course.id,
-                          currentStatus,
-                          nextStatus,
-                          driverId,
-                        )
-                        setDriverCourses((currentCourses) => currentCourses.map((currentCourse) =>
-                          currentCourse.id === course.id
-                            ? updatedCourse
-                            : currentCourse,
-                        ))
-                        if (updatedCourse.status === 'acceptee' || updatedCourse.status === 'en_cours') {
-                          setAcceptedDestination(course.destination)
+                        try {
+                          const updatedCourse = await transitionCourse(
+                            course.id,
+                            currentStatus,
+                            nextStatus,
+                            driverId,
+                          )
+                          setDriverCourses((currentCourses) => currentCourses.map((currentCourse) =>
+                            currentCourse.id === course.id ? updatedCourse : currentCourse,
+                          ))
+                          if (updatedCourse.status === 'acceptee' || updatedCourse.status === 'en_cours') {
+                            setAcceptedDestination(course.destination)
+                          }
+                        } catch (error) {
+                          if (isNetworkFailure(error)) {
+                            offlineQueue.enqueue(course.id, action)
+                            return
+                          }
+                          throw error
                         }
                       }}
                       onReadyForNext={() => {
@@ -2108,12 +2205,21 @@ function App() {
                 })}
               </div>
 
-              <ReferralProgramCard
-                initialMessage={referralMessage}
-                onApplyCode={handleApplyReferralCode}
-                profile={profileState.profile}
-              />
             </section>
+          ) : activeTab === 'Historique' ? (
+            <CourseHistoryPanel
+              courses={driverCourses.filter((course) => course.status === 'terminee' || course.status === 'annulee')}
+              error={driverCoursesError}
+              loading={isLoadingDriverCourses}
+            />
+          ) : activeTab === 'Parrainage' ? (
+            <ReferralProgramCard
+              initialMessage={referralMessage}
+              onApplyCode={handleApplyReferralCode}
+              profile={profileState.profile}
+            />
+          ) : activeTab === 'Profil' ? (
+            <ProfilePanel profile={profileState.profile} />
           ) : (
             <section aria-label="Carte GPS conducteur" className="flex min-h-[calc(100dvh-220px)] flex-col" role="tabpanel">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -2139,6 +2245,7 @@ function App() {
             </section>
           )}
         </main>
+        <BottomNav activeTab={activeTab} onChange={setActiveTab} workspace="driver" />
       </div>
     )
   }
@@ -2156,7 +2263,8 @@ function App() {
       ? `Recherche de conducteurs à proximité (dans un rayon de ${nearbySearch.radiusKm} km)…`
       : `${nearbySearch.driverCount} conducteur${nearbySearch.driverCount === 1 ? '' : 's'} à proximité · rayon de ${nearbySearch.radiusKm} km`
   const clientLiveMap = (
-    <LiveMapTracking
+    <MapBackground
+      acceptedDestination={acceptedDestination}
       userPosition={getValidGpsPoint(clientPosition)}
       gpsStatusMessage={clientGpsStatusText}
       gpsAccuracy={clientGpsAccuracy}
@@ -2192,7 +2300,7 @@ function App() {
         to: clientCourse.destination,
         fromCoordinates: getCoursePoint(clientCourse.pickupLat, clientCourse.pickupLng),
         toCoordinates: getCoursePoint(clientCourse.destinationLat, clientCourse.destinationLng),
-      } : null}
+      } : routePreview}
     />
   )
 
@@ -2210,7 +2318,14 @@ function App() {
         onLinkAccount={handleLinkProfilePassword}
         onLogout={handleLogout}
         onSwitchWorkspace={handleWorkspaceSwitch}
+        colorMode={colorMode}
+        onColorModeChange={setColorMode}
       />
+      <NetworkStatusBanner hasNetworkError={!navigator.onLine || Boolean(offlineQueue.syncError)} />
+      {offlineQueue.syncError ? (
+        <p aria-live="polite" className="relative z-10 mx-auto max-w-[1240px] px-4 py-2 text-sm text-[#a94338]">{offlineQueue.syncError}</p>
+      ) : null}
+      {activeTab === 'Course' ? clientLiveMap : null}
       {isVerifiedAdmin ? (
         <AdminViewSwitcher
           adminName={adminName}
@@ -2248,32 +2363,24 @@ function App() {
         </section>
       ) : null}
 
-      <main className="mx-auto w-full max-w-[1240px] px-4 pb-28 pt-5 sm:px-6 sm:pt-8 lg:px-8 lg:pb-12">
+      <main className="relative z-10 mx-auto w-full max-w-[1240px] px-4 pb-28 pt-5 sm:px-6 sm:pt-8 lg:px-8 lg:pb-12">
         {profileState.storageError ? (
           <p aria-live="polite" className="mb-4 rounded-xl border border-[#f0d4cb] bg-[#fff5f1] px-3.5 py-3 text-sm text-[#a34832]">
             {profileState.storageError}
           </p>
         ) : null}
-        <div className="mb-5 hidden sm:block">
-          <BottomNav activeTab={activeTab} onChange={setActiveTab} variant="inline" />
-        </div>
-        {activeTab === 'Carte' ? (
-          <section aria-label="Carte GPS client" className="flex min-h-[calc(100dvh-180px)] flex-col" role="tabpanel">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h1 className="text-xl font-semibold text-[#1c2922]">Carte</h1>
-              <p aria-live="polite" className="rounded-full border border-[#e8ebe5] bg-white px-3 py-1.5 text-xs font-semibold text-[#526057]">
-                {clientGpsStatusText}
-              </p>
-            </div>
-            <div className="flex min-h-[calc(100dvh-245px)] flex-1 flex-col sm:min-h-[620px]">
-              {clientLiveMap}
-            </div>
-            {nearbyDriversError ? (
-              <p aria-live="polite" className="mt-3 rounded-xl border border-[#f0d4cb] bg-[#fff5f1] px-3.5 py-3 text-sm text-[#a34832]">
-                {nearbyDriversError}
-              </p>
-            ) : null}
-          </section>
+        {activeTab === 'Historique' ? (
+          <>
+          <CourseHistoryPanel courses={clientHistory} error={clientHistoryError} loading={isLoadingClientHistory} />
+          </>
+        ) : activeTab === 'Parrainage' ? (
+          <ReferralProgramCard
+            initialMessage={referralMessage}
+            onApplyCode={handleApplyReferralCode}
+            profile={profileState.profile}
+          />
+        ) : activeTab === 'Profil' ? (
+          <ProfilePanel profile={profileState.profile} />
         ) : (
           <>
             <section className="mb-5 flex flex-col justify-between gap-4 sm:mb-7 sm:flex-row sm:items-end">
@@ -2289,7 +2396,7 @@ function App() {
               </div>
             </section>
 
-            <div className="mx-auto w-full max-w-[760px] space-y-4">
+            <div className="fixed inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] z-10 mx-auto max-h-[78dvh] w-full max-w-[760px] space-y-4 overflow-y-auto px-3 sm:static sm:mt-[calc(100dvh-540px)] sm:max-h-none sm:overflow-visible sm:px-0">
               {isRestoringClientCourse || !profileState.profile.id ? (
                 <p className="rounded-2xl border border-[#e8ebe5] bg-white p-5 text-sm text-[#77827a]">Vérification de votre course…</p>
               ) : clientCourse ? (
@@ -2319,8 +2426,11 @@ function App() {
                   ) : null}
                   <RideForm
                     onSubmit={handleCreateCourse}
+                    onRoutePreview={setRoutePreview}
                     quickFill={null}
                     pickupPosition={getValidGpsPoint(clientPosition)}
+                    sheetCollapsed={isRideSheetCollapsed}
+                    onToggleSheet={() => setIsRideSheetCollapsed((collapsed) => !collapsed)}
                     vehicleType={clientVehicleType}
                     onVehicleTypeChange={setClientVehicleType}
                   />
@@ -2328,16 +2438,11 @@ function App() {
               )}
             </div>
 
-            <ReferralProgramCard
-              initialMessage={referralMessage}
-              onApplyCode={handleApplyReferralCode}
-              profile={profileState.profile}
-            />
           </>
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+      <BottomNav activeTab={activeTab} onChange={setActiveTab} workspace="client" />
     </div>
   )
 }

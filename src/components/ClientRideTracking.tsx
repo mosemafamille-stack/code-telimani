@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Bike, Check, Clock3, X } from 'lucide-react'
-import type { CourseRecord } from '../lib/supabaseClient'
+import { getCourseDriverContact, type CourseRecord } from '../lib/supabaseClient'
+import { CourseContactActions } from './CourseContactActions'
+import { PickupMediaNote } from './PickupMediaNote'
 
 type NearbySearchStatus = {
   radiusKm: number | null
@@ -20,9 +22,31 @@ type ClientRideTrackingProps = {
 export function ClientRideTracking({ course, error, nearbySearch, onCancel, onNewRide }: ClientRideTrackingProps) {
   const [isCancelling, setIsCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const [driverPhone, setDriverPhone] = useState<string | null>(null)
+  const [contactError, setContactError] = useState<string | null>(null)
   const price = new Intl.NumberFormat('fr-FR').format(course.priceFcfa)
   const noDriverAvailable = course.status === 'aucun_conducteur' || course.status === 'refusee'
   const canRetry = noDriverAvailable || course.status === 'annulee'
+
+  useEffect(() => {
+    if (course.status !== 'acceptee' && course.status !== 'en_cours') {
+      setDriverPhone(null)
+      setContactError(null)
+      return
+    }
+    let active = true
+    void getCourseDriverContact(course.id).then((contact) => {
+      if (active) {
+        setDriverPhone(contact?.phone ?? null)
+        setContactError(null)
+      }
+    }).catch((reason: unknown) => {
+      if (active) setContactError(reason instanceof Error ? reason.message : 'Les coordonnées du conducteur n’ont pas pu être chargées.')
+    })
+    return () => {
+      active = false
+    }
+  }, [course.id, course.status])
 
   async function handleCancel() {
     setIsCancelling(true)
@@ -86,6 +110,16 @@ export function ClientRideTracking({ course, error, nearbySearch, onCancel, onNe
           ) : null}
         </div>
       </div>
+
+      {course.status === 'acceptee' || course.status === 'en_cours' ? (
+        <div className="mt-4 space-y-3">
+          {driverPhone ? <CourseContactActions phone={driverPhone} role="client" /> : null}
+          {contactError ? <p aria-live="polite" className="text-sm text-[#a94338]">{contactError}</p> : null}
+          {course.status === 'acceptee' && course.driverId ? (
+            <PickupMediaNote courseId={course.id} profileId={course.clientId} role="client" />
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="mt-5 space-y-2 rounded-2xl bg-[#f7f9f6] p-4 text-sm">
         <p><span className="font-semibold text-[#77827a]">Départ :</span> {course.pickup}</p>

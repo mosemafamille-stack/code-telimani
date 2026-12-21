@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDownUp, ArrowRight, Bike, CalendarDays, CarFront, Clock3, MapPin, Navigation, Search } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, Bike, CalendarDays, CarFront, Clock3, MapPin, Navigation, Search, ChevronDown } from 'lucide-react'
 import type { RideRoute, SavedRoute, VehicleType } from '../types'
 import { reverseGeocodeAfricanPlace, searchAfricanPlaces, type GeoPoint, type PlaceSearchResult } from '../lib/africanGeocoder'
+import { BamakoShortcuts, rememberRecentDestination, type ShortcutDestination } from './BamakoShortcuts'
+import { PriceEstimator } from './PriceEstimator'
 
 type RideFormProps = {
   onSubmit: (route: RideRoute) => Promise<void>
@@ -9,9 +11,21 @@ type RideFormProps = {
   pickupPosition?: GeoPoint | null
   vehicleType: VehicleType
   onVehicleTypeChange: (vehicleType: VehicleType) => void
+  sheetCollapsed?: boolean
+  onToggleSheet?: () => void
+  onRoutePreview?: (route: { from: string; to: string; fromCoordinates: GeoPoint | null; toCoordinates: GeoPoint | null } | null) => void
 }
 
-export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleType, onVehicleTypeChange }: RideFormProps) {
+export function RideForm({
+  onSubmit,
+  quickFill,
+  pickupPosition = null,
+  vehicleType,
+  onVehicleTypeChange,
+  sheetCollapsed = false,
+  onToggleSheet,
+  onRoutePreview,
+}: RideFormProps) {
   const [from, setFrom] = useState(quickFill?.from ?? '')
   const [to, setTo] = useState(quickFill?.to ?? '')
   const [scheduled, setScheduled] = useState(false)
@@ -25,6 +39,24 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
   const pickupManuallyEdited = useRef(Boolean(quickFill?.from.trim()))
   const pickupAutomaticallySet = useRef(Boolean(quickFill?.from.trim()))
   const pickupLookupRequest = useRef(0)
+
+  function publishRoutePreview(
+    nextFrom: string,
+    nextFromPlace: PlaceSearchResult | null,
+    nextTo: string,
+    nextToPlace: PlaceSearchResult | null,
+  ): void {
+    if (!nextFrom.trim() && !nextTo.trim()) {
+      onRoutePreview?.(null)
+      return
+    }
+    onRoutePreview?.({
+      from: nextFrom.trim(),
+      to: nextTo.trim(),
+      fromCoordinates: nextFromPlace?.label === nextFrom.trim() ? nextFromPlace.coordinates : null,
+      toCoordinates: nextToPlace?.label === nextTo.trim() ? nextToPlace.coordinates : null,
+    })
+  }
 
   async function useCurrentPosition(position: GeoPoint): Promise<void> {
     const requestId = ++pickupLookupRequest.current
@@ -40,6 +72,7 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
       label: fallbackLabel,
       coordinates: position,
     })
+    publishRoutePreview(fallbackLabel, { id: 'gps-current-position', label: fallbackLabel, coordinates: position }, to, toPlace)
 
     try {
       const place = await reverseGeocodeAfricanPlace(position)
@@ -47,6 +80,7 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
       if (place) {
         setFrom(place.label)
         setFromPlace({ ...place, coordinates: position })
+        publishRoutePreview(place.label, { ...place, coordinates: position }, to, toPlace)
       } else {
         setPickupLocationError('Lieu GPS non identifié ; les coordonnées seront utilisées pour votre départ.')
       }
@@ -70,6 +104,7 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
     setIsPickupEditable(true)
     setPickupLocationError(null)
     setFrom(value)
+    publishRoutePreview(value, null, to, toPlace)
   }
 
   function enableManualPickupEdit(): void {
@@ -97,6 +132,11 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
         scheduled,
         priceFcfa: parsedPrice,
       })
+      rememberRecentDestination({
+        label: to.trim(),
+        coordinates: toPlace?.label === to.trim() ? toPlace.coordinates : null,
+      })
+      onRoutePreview?.(null)
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'La création de la course a échoué.')
     } finally {
@@ -114,11 +154,54 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
     setTo(from)
     setFromPlace(toPlace)
     setToPlace(fromPlace)
+    publishRoutePreview(to, toPlace, from, fromPlace)
+  }
+
+  function selectShortcut(destination: ShortcutDestination): void {
+    const place = destination.coordinates
+      ? { id: `shortcut-${destination.label}`, label: destination.label, coordinates: destination.coordinates }
+      : null
+    setTo(destination.label)
+    setToPlace(place)
+    publishRoutePreview(from, fromPlace, destination.label, place)
+  }
+
+  function handleDestinationChange(value: string): void {
+    setTo(value)
+    setToPlace(null)
+    publishRoutePreview(from, fromPlace, value, null)
+  }
+
+  function handlePickupPlaceSelect(place: PlaceSearchResult | null): void {
+    setFromPlace(place)
+    publishRoutePreview(from, place, to, toPlace)
+  }
+
+  function handleDestinationPlaceSelect(place: PlaceSearchResult | null): void {
+    setToPlace(place)
+    publishRoutePreview(from, fromPlace, to, place)
+  }
+
+  function handlePriceChange(value: string): void {
+    setPriceFcfa(value)
   }
 
   return (
-    <section aria-labelledby="ride-form-title" className="rounded-3xl border border-[#e8ebe5] bg-white p-4 shadow-[0_8px_24px_rgba(24,45,32,0.05)] sm:p-6">
-      <div className="flex items-start justify-between gap-3">
+    <section aria-labelledby="ride-form-title" className={`rounded-t-3xl border border-[#e8ebe5] bg-white p-4 shadow-[0_8px_24px_rgba(24,45,32,0.05)] sm:rounded-3xl sm:p-6 ${sheetCollapsed ? 'pb-3' : ''}`}>
+      {onToggleSheet ? (
+        <button
+          aria-expanded={!sheetCollapsed}
+          aria-label={sheetCollapsed ? 'Déplier le formulaire de course' : 'Replier le formulaire de course'}
+          className="mx-auto mb-2 flex min-h-8 w-full items-center justify-center sm:hidden"
+          onClick={onToggleSheet}
+          type="button"
+        >
+          <span className="flex h-1 w-10 items-center justify-center rounded-full bg-[#aab5ac]">
+            <ChevronDown aria-hidden="true" className={`size-4 text-[#526057] ${sheetCollapsed ? 'rotate-180' : ''}`} />
+          </span>
+        </button>
+      ) : null}
+      <div className="flex items-start justify-between gap-3" onClick={sheetCollapsed ? onToggleSheet : undefined}>
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#24845c]">Votre course</p>
           <h2 id="ride-form-title" className="mt-1 text-xl font-semibold tracking-[-0.035em] sm:text-[1.4rem]">Où allez-vous&nbsp;?</h2>
@@ -128,12 +211,12 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
         </div>
       </div>
 
-      <form className="mt-5" onSubmit={handleSubmit}>
+      {!sheetCollapsed ? <form className="mt-5" onSubmit={handleSubmit}>
         <div className="space-y-2.5">
           <LocationSearchField
             id="ride-pickup"
             label="Départ · ville, quartier, pays"
-            onPlaceSelect={setFromPlace}
+            onPlaceSelect={handlePickupPlaceSelect}
             onValueChange={handlePickupValueChange}
             placeholder="Saisissez un lieu en Afrique"
             readOnly={!isPickupEditable}
@@ -174,11 +257,12 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
           <LocationSearchField
             id="ride-destination"
             label="Destination · ville, quartier, pays"
-            onPlaceSelect={setToPlace}
-            onValueChange={setTo}
+            onPlaceSelect={handleDestinationPlaceSelect}
+            onValueChange={handleDestinationChange}
             placeholder="Saisissez une destination en Afrique"
             value={to}
           />
+          <BamakoShortcuts onSelect={selectShortcut} />
         </div>
 
         <fieldset className="mt-4">
@@ -231,21 +315,14 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
           </label>
         ) : null}
 
-        <label className="mt-3 flex min-h-[58px] items-center gap-3 rounded-xl border border-[#e8ebe5] bg-[#fbfcfa] px-3.5 transition focus-within:border-[#70b18a] focus-within:ring-2 focus-within:ring-[#2b8a5d]/10">
-          <span className="min-w-0 flex-1">
-            <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#929b93]">Prix proposé (FCFA)</span>
-            <input
-              className="mt-0.5 w-full bg-transparent text-sm font-medium text-[#28372d] outline-none placeholder:text-[#a0a8a1]"
-              min="1"
-              onChange={(event) => setPriceFcfa(event.target.value)}
-              placeholder="Ex. 1 500"
-              required
-              step="1"
-              type="number"
-              value={priceFcfa}
-            />
-          </span>
-        </label>
+        <div className="mt-3">
+          <PriceEstimator
+            fromCoordinates={fromPlace?.label === from.trim() ? fromPlace.coordinates : null}
+            onChange={handlePriceChange}
+            toCoordinates={toPlace?.label === to.trim() ? toPlace.coordinates : null}
+            value={priceFcfa}
+          />
+        </div>
 
         {submitError ? (
           <p aria-live="polite" className="mt-3 whitespace-pre-line rounded-xl border border-[#f0d4cf] bg-[#fff3f0] px-3.5 py-3 text-sm text-[#a94338]">
@@ -260,7 +337,7 @@ export function RideForm({ onSubmit, quickFill, pickupPosition = null, vehicleTy
           <span aria-hidden="true" className="text-[#24845c]">●</span>
           Prix convenu avec votre chauffeur avant le départ
         </p>
-      </form>
+      </form> : null}
     </section>
   )
 }

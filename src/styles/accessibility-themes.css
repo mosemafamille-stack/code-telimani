@@ -1,0 +1,107 @@
+body[data-theme='sun'] {
+  color: #101810;
+  background: #fff;
+}
+
+body[data-theme='sun'] [class*="text-[#929b93]"],
+body[data-theme='sun'] [class*="text-[#89938b]"],
+body[data-theme='sun'] [class*="text-[#8a938c]"],
+body[data-theme='sun'] [class*="text-[#879188]"],
+body[data-theme='sun'] [class*="text-[#849087]"],
+body[data-theme='sun'] [class*="text-[#828d84]"],
+body[data-theme='sun'] [class*="text-[#77827a]"],
+body[data-theme='sun'] [class*="text-[#66766a]"],
+body[data-theme='sun'] [class*="text-[#a0a8a1]"] {
+  color: #333d35;
+}
+
+body[data-theme='sun'] button,
+body[data-theme='sun'] input,
+body[data-theme='sun'] a {
+  border-width: max(2px, var(--tw-border-width, 1px));
+}
+
+body[data-theme='sun'] button,
+body[data-theme='sun'] input {
+  min-height: max(48px, var(--tw-min-height, 0px));
+}
+
+body[data-theme='dark'] {
+  color-scheme: dark;
+  color: #ecf4ed;
+  background: #111b15;
+}
+
+body[data-theme='dark'] header,
+body[data-theme='dark'] nav[aria-label],
+body[data-theme='dark'] .bg-white,
+body[data-theme='dark'] .bg-\[\#f5f6f2\],
+body[data-theme='dark'] .bg-\[\#fbfcfa\],
+body[data-theme='dark'] .bg-\[\#f7f9f6\],
+body[data-theme='dark'] .bg-\[\#f4f6f2\],
+body[data-theme='dark'] .bg-\[\#edf6ef\],
+body[data-theme='dark'] section.rounded-2xl,
+body[data-theme='dark'] section.rounded-3xl,
+body[data-theme='dark'] label.rounded-xl {
+  background-color: #1c2a21;
+}
+
+body[data-theme='dark'] [class*="text-[#1c2922]"],
+body[data-theme='dark'] [class*="text-[#28372d]"],
+body[data-theme='dark'] [class*="text-[#34433a]"],
+body[data-theme='dark'] [class*="text-[#35443a]"],
+body[data-theme='dark'] [class*="text-[#526057]"],
+body[data-theme='dark'] [class*="text-[#66766a]"],
+body[data-theme='dark'] [class*="text-[#77827a]"],
+body[data-theme='dark'] [class*="text-[#929b93]"],
+body[data-theme='dark'] [class*="text-[#89938b]"] {
+  color: #d3e2d6;
+}
+
+body[data-theme='dark'] input,
+body[data-theme='dark'] button,
+body[data-theme='dark'] section.rounded-2xl,
+body[data-theme='dark'] section.rounded-3xl {
+  border-color: #405447;
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-theme='auto'] {
+    color-scheme: dark;
+    color: #ecf4ed;
+    background: #111b15;
+  }
+
+  body[data-theme='auto'] header,
+  body[data-theme='auto'] nav[aria-label],
+  body[data-theme='auto'] .bg-white,
+  body[data-theme='auto'] .bg-\[\#f5f6f2\],
+  body[data-theme='auto'] .bg-\[\#fbfcfa\],
+  body[data-theme='auto'] .bg-\[\#f7f9f6\],
+  body[data-theme='auto'] .bg-\[\#f4f6f2\],
+  body[data-theme='auto'] .bg-\[\#edf6ef\],
+  body[data-theme='auto'] section.rounded-2xl,
+  body[data-theme='auto'] section.rounded-3xl,
+  body[data-theme='auto'] label.rounded-xl {
+    background-color: #1c2a21;
+  }
+
+  body[data-theme='auto'] [class*="text-[#1c2922]"],
+  body[data-theme='auto'] [class*="text-[#28372d]"],
+  body[data-theme='auto'] [class*="text-[#34433a]"],
+  body[data-theme='auto'] [class*="text-[#35443a]"],
+  body[data-theme='auto'] [class*="text-[#526057]"],
+  body[data-theme='auto'] [class*="text-[#66766a]"],
+  body[data-theme='auto'] [class*="text-[#77827a]"],
+  body[data-theme='auto'] [class*="text-[#929b93]"],
+  body[data-theme='auto'] [class*="text-[#89938b]"] {
+    color: #d3e2d6;
+  }
+
+  body[data-theme='auto'] input,
+  body[data-theme='auto'] button,
+  body[data-theme='auto'] section.rounded-2xl,
+  body[data-theme='auto'] section.rounded-3xl {
+    border-color: #405447;
+  }
+}

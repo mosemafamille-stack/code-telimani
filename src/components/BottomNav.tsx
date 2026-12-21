@@ -1,18 +1,30 @@
-import { House, Map } from 'lucide-react'
+import { Clock3, Gift, House, UserRound } from 'lucide-react'
 
-const items = [
-  { label: 'Accueil', Icon: House },
-  { label: 'Carte', Icon: Map },
-]
+const workspaceItems = {
+  client: [
+    { label: 'Course', Icon: House },
+    { label: 'Historique', Icon: Clock3 },
+    { label: 'Parrainage', Icon: Gift },
+    { label: 'Profil', Icon: UserRound },
+  ],
+  driver: [
+    { label: 'Course', Icon: House },
+    { label: 'Historique', Icon: Clock3 },
+    { label: 'Parrainage', Icon: Gift },
+    { label: 'Profil', Icon: UserRound },
+  ],
+}
 
 type BottomNavProps = {
   activeTab: string
   onChange: (tab: string) => void
+  workspace?: 'client' | 'driver'
   variant?: 'bottom' | 'inline'
 }
 
-export function BottomNav({ activeTab, onChange, variant = 'bottom' }: BottomNavProps) {
+export function BottomNav({ activeTab, onChange, workspace = 'client', variant = 'bottom' }: BottomNavProps) {
   const isInline = variant === 'inline'
+  const items = workspaceItems[workspace]
 
   return (
     <nav
@@ -28,7 +40,7 @@ export function BottomNav({ activeTab, onChange, variant = 'bottom' }: BottomNav
           return (
             <button
               aria-selected={active}
-              className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${isInline ? 'flex-1' : 'min-w-[64px] flex-col gap-1 px-3 py-1.5 text-[10px]'} ${active ? 'bg-[#e8f4eb] text-[#24845c]' : 'text-[#929b93] hover:bg-[#f3f6f1] hover:text-[#526057]'}`}
+              className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${isInline ? 'flex-1' : 'min-w-[64px] flex-1 flex-col gap-1 px-1 py-1.5 text-[10px]'} ${active ? 'bg-[#e8f4eb] text-[#24845c]' : 'text-[#929b93] hover:bg-[#f3f6f1] hover:text-[#526057]'}`}
               key={label}
               onClick={() => onChange(label)}
               role="tab"

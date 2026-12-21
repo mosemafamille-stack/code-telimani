@@ -36,6 +36,7 @@ type LiveRoute = {
 }
 
 type LiveMapTrackingProps = {
+  fullScreen?: boolean
   acceptedDestination?: string | null
   driverPosition?: GeoPoint | null
   clientPosition?: GeoPoint | null
@@ -66,10 +67,10 @@ function isValidLivePoint(point: GeoPoint | null | undefined): point is GeoPoint
   return isValidPoint(point)
 }
 
-async function fetchRoute(start: [number, number], end: [number, number]): Promise<[number, number][]> {
+async function fetchRoute(start: [number, number], end: [number, number], signal: AbortSignal): Promise<[number, number][]> {
   const startParam = `${start[1]},${start[0]}`
   const endParam = `${end[1]},${end[0]}`
-  const response = await fetch(`https://router.project-osrm.org/route/v1/driving/${startParam};${endParam}?overview=full&geometries=geojson`)
+  const response = await fetch(`https://router.project-osrm.org/route/v1/driving/${startParam};${endParam}?overview=full&geometries=geojson`, { signal })
 
   if (!response.ok) {
     throw new Error('Route OSRM indisponible')
@@ -184,6 +185,7 @@ function MapController({
   nearbyDrivers,
   mapRef,
   mapStyle,
+  onTilesUnavailable,
 }: {
   route: MapRoute | null
   liveCourseId: string | null
@@ -194,13 +196,13 @@ function MapController({
   nearbyDrivers: NearbyDriverMapPoint[]
   mapRef: React.MutableRefObject<L.Map | null>
   mapStyle: 'streets' | 'satellite'
+  onTilesUnavailable: (unavailable: boolean) => void
 }) {
   const map = useMap()
   const [routeCoordinates, setRouteCoordinates] = useState<[number, number][]>([])
   const fittedCourseKey = useRef<string | null>(null)
   const from = route?.from
   const to = route?.to
-  const hasCourseCoordinates = isValidPoint(route?.fromCoordinates) || isValidPoint(route?.toCoordinates)
   const startPoint = from && isValidPoint(route?.fromCoordinates) ? route.fromCoordinates : null
   const endPoint = to && isValidPoint(route?.toCoordinates) ? route.toCoordinates : null
 
@@ -216,6 +218,7 @@ function MapController({
     if (startPoint && endPoint) {
       setRouteCoordinates([startPoint, endPoint])
       let active = true
+      const controller = new AbortController()
       const fitFrame = window.requestAnimationFrame(() => {
         map.invalidateSize({ pan: false })
         map.fitBounds(L.latLngBounds(startPoint, endPoint), {
@@ -224,29 +227,25 @@ function MapController({
           animate: false,
         })
       })
-
-      if (hasCourseCoordinates) {
-        return () => {
-          window.cancelAnimationFrame(fitFrame)
-        }
-      }
-
-      void fetchRoute(startPoint, endPoint).then((coordinates) => {
+      const timeoutId = window.setTimeout(() => controller.abort(), 6_000)
+      void fetchRoute(startPoint, endPoint, controller.signal).then((coordinates) => {
         if (!active) return
         setRouteCoordinates(coordinates)
       }).catch(() => {
-        if (!active) return
+        if (!active || controller.signal.aborted) return
         setRouteCoordinates([startPoint, endPoint])
       })
 
       return () => {
         active = false
+        window.clearTimeout(timeoutId)
+        controller.abort()
         window.cancelAnimationFrame(fitFrame)
       }
     }
 
     setRouteCoordinates([])
-  }, [endPoint, hasCourseCoordinates, liveCourseId, map, mapRef, startPoint])
+  }, [endPoint, liveCourseId, map, mapRef, startPoint])
 
   useEffect(() => {
     if (!liveCourseId && isValidLivePoint(userPosition)) {
@@ -290,6 +289,10 @@ function MapController({
       {mapStyle === 'streets' ? (
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          eventHandlers={{
+            tileerror: () => onTilesUnavailable(true),
+            tileload: () => onTilesUnavailable(false),
+          }}
           maxZoom={19}
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
@@ -297,6 +300,10 @@ function MapController({
         <>
           <TileLayer
             attribution='Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+            eventHandlers={{
+              tileerror: () => onTilesUnavailable(true),
+              tileload: () => onTilesUnavailable(false),
+            }}
             maxZoom={19}
             url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
           />
@@ -322,7 +329,6 @@ function MapController({
           positions={displayedRouteCoordinates}
         />
       ) : null}
-
       {!liveCourseId && isValidLivePoint(userPosition) ? (
         <Marker icon={USER_POSITION_ICON} position={userPosition}>
           <Popup>Votre position</Popup>
@@ -359,6 +365,7 @@ function MapController({
 }
 
 export function LiveMapTracking({
+  fullScreen = false,
   acceptedDestination = null,
   driverPosition = null,
   clientPosition = null,
@@ -375,6 +382,7 @@ export function LiveMapTracking({
   const mapRef = useRef<L.Map | null>(null)
   const [mapStyle, setMapStyle] = useState<'streets' | 'satellite'>('streets')
   const [liveRoute, setLiveRoute] = useState<LiveRoute | null>(null)
+  const [tilesUnavailable, setTilesUnavailable] = useState(false)
   const driverLatitude = driverPosition?.[0] ?? null
   const driverLongitude = driverPosition?.[1] ?? null
   const clientLatitude = clientPosition?.[0] ?? null
@@ -427,6 +435,12 @@ export function LiveMapTracking({
     return () => controller.abort()
   }, [clientLatitude, clientLongitude, driverLatitude, driverLongitude, liveCourseId])
 
+  useEffect(() => {
+    const handleOnline = () => setTilesUnavailable(false)
+    window.addEventListener('online', handleOnline)
+    return () => window.removeEventListener('online', handleOnline)
+  }, [])
+
   const centerOnUserLocation = () => {
     if (isValidLivePoint(userPosition)) mapRef.current?.flyTo(userPosition, 17, { duration: 1.2 })
   }
@@ -440,7 +454,9 @@ export function LiveMapTracking({
           : acceptedDestination
             ? `Carte satellite, itinéraire vers ${acceptedDestination}`
             : 'Carte satellite'}
-      className="relative min-h-[280px] flex-1 overflow-hidden rounded-3xl border border-[#e1e8de] bg-[#e9efe3] shadow-[0_12px_32px_rgba(24,45,32,0.08)] sm:min-h-[340px] lg:min-h-0"
+      className={fullScreen
+        ? 'relative h-full min-h-0 flex-1 overflow-hidden bg-[#e9efe3]'
+        : 'relative min-h-[280px] flex-1 overflow-hidden rounded-3xl border border-[#e1e8de] bg-[#e9efe3] shadow-[0_12px_32px_rgba(24,45,32,0.08)] sm:min-h-[340px] lg:min-h-0'}
     >
       <div className="absolute inset-0">
         <MapContainer center={initialCenter} className="h-full w-full" maxZoom={19} scrollWheelZoom zoom={initialZoom}>
@@ -452,6 +468,7 @@ export function LiveMapTracking({
             mapRef={mapRef}
             mapStyle={mapStyle}
             nearbyDrivers={nearbyDrivers}
+            onTilesUnavailable={setTilesUnavailable}
             route={route}
             userPosition={userPosition}
           />
@@ -542,6 +559,12 @@ export function LiveMapTracking({
                   : 'OSRM indisponible · ligne directe'}
           </p>
         </div>
+      ) : null}
+
+      {tilesUnavailable ? (
+        <p aria-live="polite" className="absolute left-1/2 top-1/2 z-[500] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-white/95 px-4 py-3 text-center text-xs font-semibold text-[#526057] shadow-lg">
+          Fond de carte indisponible hors connexion · les repères et le trajet restent visibles
+        </p>
       ) : null}
 
       {liveCourseId && clientPositionStatus ? (
